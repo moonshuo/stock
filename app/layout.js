@@ -1,4 +1,5 @@
 import "./globals.css";
+import "./library.css";
 
 export const metadata = {
   title: "股票分类库",

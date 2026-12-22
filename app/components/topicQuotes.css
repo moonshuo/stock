@@ -1,0 +1,100 @@
+.tm-node-quote {
+  display: inline-flex;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 0.86em;
+  font-variant-numeric: tabular-nums;
+  color: inherit;
+}
+.tm-node-quote span {
+  font-size: 0.92em;
+  opacity: 0.8;
+}
+.tm-up {
+  color: #d63849;
+}
+.tm-down {
+  color: #07825d;
+}
+.tm-node.root .tm-node-quote b {
+  color: inherit;
+}
+.tm-work .tm-drawer.tm-stock-drawer {
+  width: min(464px, 97%);
+}
+.tm-stock-days {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.tm-stock-days .tm-line {
+  justify-content: flex-start;
+  gap: 10px;
+  margin: 6px 0;
+}
+.tm-stock-days .tm-line strong {
+  margin-right: auto;
+}
+.tm-stock-days button {
+  padding: 4px 9px;
+}
+.tm-stock-days dl {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 8px 0;
+  border-radius: 9px;
+  padding: 10px;
+  background: #f5f8fe;
+}
+.tm-stock-days dt {
+  font-size: 12px;
+  color: var(--muted);
+}
+.tm-stock-days dd {
+  margin: 0;
+  font-weight: 600;
+}
+.tm-candles {
+  width: 100%;
+  display: block;
+}
+.tm-candles text {
+  font-size: 11px;
+  fill: var(--muted);
+}
+.tm-candles [role="button"],
+.tm-bar-table tr {
+  cursor: pointer;
+}
+.tm-bar-table {
+  max-height: 190px;
+  overflow: auto;
+  margin: 8px 0;
+}
+.tm-bar-table table {
+  width: 100%;
+  font-size: 12px;
+  border-collapse: collapse;
+  white-space: nowrap;
+}
+.tm-bar-table :is(td, th) {
+  padding: 5px 4px;
+  text-align: right;
+  border-bottom: 1px solid var(--border);
+}
+.tm-bar-table th {
+  position: sticky;
+  top: 0;
+  background: #f5f8fe;
+  color: var(--muted);
+}
+.tm-bar-table tr:hover {
+  background: var(--pale);
+}
+.tm-stock-days small {
+  display: block;
+}
+.tm-work .tm-stock-drawer.left {
+  left: 10px;
+  right: auto;
+}

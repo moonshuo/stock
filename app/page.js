@@ -4,7 +4,7 @@ import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useSta
 import {
   Search, Plus, ChevronRight, ChevronDown, Layers3, Building2, Download,
   Check, X, Trash2, FolderTree, PanelLeftClose, PanelLeftOpen, AlertTriangle,
-  ClipboardPaste, Copy, Tag, StickyNote, LockKeyhole, Flame, Eye, GripVertical, BarChart3, Play, RotateCcw, WalletCards, Bot
+  ClipboardPaste, Copy, Tag, Flame, BarChart3, Play, RotateCcw, WalletCards, Network, LayoutDashboard, ListChecks, Library, CalendarDays, Tags, ScanLine, Clock3, Upload, Database
 } from "lucide-react";
 import {
   buildRuntimeIndexes,
@@ -18,9 +18,6 @@ import {
 } from "./lib/sectorSystem";
 import { isUsableMarketResearchBatch, marketResearchBatchId, pendingMarketResearchBatch, pendingMarketResearchCount, mergeMarketResearchUniverse } from "./lib/marketResearchBatch";
 import { isMainBoardStock, stockBoardLabel } from "./lib/stockBoard";
-import { countVisibleNoteCharacters } from "./lib/noteMetrics";
-import { canonicalNoteCaretOffset, visibleNoteCaretOffset } from "./lib/noteCaret";
-import { normalizeNumericHeadingPrefixes } from "./lib/noteHeadingSyntax";
 import { buildPrimaryLimitUpCalendar } from "./lib/primaryLimitUpCalendar";
 import { buildScoreHistoryChart, scoreHistoryLineSegments } from "./lib/scoreHistoryChart";
 import { sortByMarketChange } from "./lib/marketChangeSorting";
@@ -28,9 +25,8 @@ import { rankTertiaryThemesByScore, tertiaryDailyStrengthScore } from "./lib/ter
 import { sortStocksByScopeRelevance } from "./lib/relevanceSorting";
 import { relevanceAdjustedAverageChange } from "../lib/relevance-adjusted-return";
 import { buildDailyQuoteMeta, buildLiveQuoteMeta, formatQuoteClock } from "./lib/quoteTime";
-import AgentWorkspace from "./components/AgentWorkspace";
+import TopicLibrary from "./components/TopicLibrary";
 import StockPickerPanel from "./components/StockPickerPanel";
-import SectorLimitLadder from "./components/SectorLimitLadder";
 
 const emptyTaxonomy = { version: "1.0", sectors: [] };
 const emptyStockMap = { version: "1.0", stocks: [] };
@@ -482,7 +478,7 @@ function parseJsonLoose(text) {
     const start = repaired.indexOf("{");
     const end = repaired.lastIndexOf("}");
     if (start >= 0 && end > start) return JSON.parse(repaired.slice(start, end + 1));
-    throw new Error("娌℃湁璇嗗埆鍒版湁鏁?JSON");
+    throw new Error("没有识别到有效的 JSON");
   }
 }
 
@@ -576,11 +572,6 @@ export default function Home() {
   const [stockMap, setStockMap] = useState(emptyStockMap);
   const [collections, setCollections] = useState(emptyCollections);
   const [dailyThemes, setDailyThemes] = useState([]);
-  const [notes, setNotes] = useState([]);
-  const [notesStatus, setNotesStatus] = useState("idle");
-  const [notesLoadError, setNotesLoadError] = useState("");
-  const [notesReloadKey, setNotesReloadKey] = useState(0);
-  const [watchlist, setWatchlist] = useState([]);
   const [stockUniverse, setStockUniverse] = useState([]);
   const [marketResearchProgress, setMarketResearchProgress] = useState({ completed: {} });
   const [activeMarketResearchBatch, setActiveMarketResearchBatch] = useState([]);
@@ -600,7 +591,6 @@ export default function Home() {
   // A stopped request can still resolve after the next run has started.
   // This monotonically increasing token makes those stale responses inert.
   const backtestRunIdRef = useRef(0);
-  const [selectedNoteId, setSelectedNoteId] = useState("");
   const [validation, setValidation] = useState({ ok: true, errors: [], warnings: [] });
   const [ready, setReady] = useState(false);
   const [writable, setWritable] = useState(true);
@@ -616,7 +606,6 @@ export default function Home() {
   const [actionMenu, setActionMenu] = useState(null);
   const [deleteConfirmation, setDeleteConfirmation] = useState(null);
   const [toast, setToast] = useState("");
-  const [agentOpen, setAgentOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [quotes, setQuotes] = useState({});
   const [quoteUpdatedAt, setQuoteUpdatedAt] = useState("");
@@ -660,64 +649,14 @@ export default function Home() {
 
   useEffect(() => {
     const savedView = window.localStorage.getItem("stock-library.workspace-view");
-    const savedNoteId = window.localStorage.getItem("stock-library.selected-note-id");
-    if (savedView === "notes" || savedView === "library" || savedView === "watchlist") setWorkspaceView(savedView);
-    if (savedNoteId) setSelectedNoteId(savedNoteId);
+    if (savedView === "topics" || savedView === "library") setWorkspaceView(savedView);
   }, []);
 
   useEffect(() => {
     window.localStorage.setItem("stock-library.workspace-view", workspaceView);
   }, [workspaceView]);
 
-  useEffect(() => {
-    if (selectedNoteId) window.localStorage.setItem("stock-library.selected-note-id", selectedNoteId);
-    else window.localStorage.removeItem("stock-library.selected-note-id");
-  }, [selectedNoteId]);
-
   const markDirty = () => setSaveRevision((value) => value + 1);
-
-  const mutateNotes = async (mutation, successMessage = "") => {
-    try {
-      const response = await fetch("/api/notes", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(mutation)
-      });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || "保存笔记失败");
-      setNotes(payload.notes || []);
-      if (successMessage) notify(successMessage);
-      return true;
-    } catch (error) {
-      notify(error.message);
-      return false;
-    }
-  };
-
-  const createNote = async () => {
-    if (notesStatus !== "ready") {
-      notify("笔记尚未读取完成，请稍后再新建");
-      return;
-    }
-    const now = new Date().toISOString();
-    const note = { id: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`, title: "未命名笔记", content: "", createdAt: now, updatedAt: now };
-    if (await mutateNotes({ action: "create", note }, "已新建笔记")) setSelectedNoteId(note.id);
-  };
-
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("agent") === "1" || params.has("auth")) setAgentOpen(true);
-  }, []);
-
-  const updateNote = async (id, values) => {
-    return mutateNotes({ action: "update", id, values });
-  };
-
-  const deleteNote = async (id) => {
-    if (await mutateNotes({ action: "delete", id }, "笔记已删除")) {
-      setSelectedNoteId((current) => current === id ? "" : current);
-    }
-  };
 
   useEffect(() => {
     let cancelled = false;
@@ -761,42 +700,6 @@ export default function Home() {
     return () => {
       cancelled = true;
     };
-  }, []);
-
-  useEffect(() => {
-    if (workspaceView !== "notes") return;
-    let cancelled = false;
-    setNotesStatus("loading");
-    setNotesLoadError("");
-    fetch("/api/notes", { cache: "no-store" })
-      .then(async (response) => {
-        const payload = await response.json();
-        if (!response.ok || !Array.isArray(payload.notes)) throw new Error(payload.error || "读取笔记失败");
-        return payload;
-      })
-      .then((payload) => {
-        if (cancelled) return;
-        setNotes(payload.notes);
-        setSelectedNoteId((current) => current || payload.notes[0]?.id || "");
-        setNotesStatus("ready");
-      })
-      .catch((error) => {
-        if (cancelled) return;
-        setNotesStatus("error");
-        setNotesLoadError(error.message);
-        notify(error.message);
-      });
-    return () => { cancelled = true; };
-  }, [workspaceView, notesReloadKey]);
-
-  useEffect(() => {
-    fetch("/api/watchlist", { cache: "no-store" })
-      .then((response) => response.json())
-      .then((payload) => {
-        if (!Array.isArray(payload.stocks)) throw new Error(payload.error || "读取观察池失败");
-        setWatchlist(payload.stocks);
-      })
-      .catch((error) => notify(error.message));
   }, []);
 
   useEffect(() => {
@@ -1037,147 +940,7 @@ export default function Home() {
     }
   }, [activeMarketResearchBatch, marketResearchProgress.completed]);
 
-  const allCodes = useMemo(() => Array.from(new Set([
-    ...stockMap.stocks.map((stock) => stock.code),
-    ...watchlist.map((stock) => stock.code),
-    ...watchlist.flatMap((stock) => (stock.relatedStocks || []).map((related) => related.code))
-  ])), [stockMap, watchlist]);
-
-  const saveWatchlist = async (stocks) => {
-    try {
-      const response = await fetch("/api/watchlist", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ stocks })
-      });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || "保存观察池失败");
-      setWatchlist(payload.stocks || stocks);
-      return true;
-    } catch (error) {
-      notify(error.message);
-      return false;
-    }
-  };
-
-  const addWatchStock = async (rawInput) => {
-    const input = String(rawInput || "").trim();
-    let code = input.replace(/\D/g, "");
-    let matchedStock = null;
-    if (!/^\d{6}$/.test(code)) {
-      const candidates = Array.from(new Map([
-        ...stockUniverse.map((stock) => [stock.code, stock]),
-        ...stockMap.stocks.map((stock) => [stock.code, stock])
-      ]).values());
-      const exactMatches = candidates.filter((stock) => String(stock.name || "").trim() === input);
-      const partialMatches = candidates.filter((stock) => String(stock.name || "").trim().includes(input));
-      const matches = exactMatches.length ? exactMatches : partialMatches;
-      if (matches.length === 1) {
-        matchedStock = matches[0];
-        code = matchedStock.code;
-      } else if (matches.length > 1) {
-        notify(`找到 ${matches.length} 只匹配股票，请输入更完整的名称或 6 位代码`);
-        return false;
-      } else {
-        notify("未识别该股票名称，请输入完整名称或 6 位股票代码");
-        return false;
-      }
-    }
-    if (watchlist.some((stock) => stock.code === code)) {
-      notify("该股票已在观察池中");
-      return false;
-    }
-    let name = matchedStock?.name || stockUniverse.find((stock) => stock.code === code)?.name || stockMap.stocks.find((stock) => stock.code === code)?.name || "";
-    try {
-      const response = await fetch(`/api/quotes?codes=${encodeURIComponent(code)}`, { cache: "no-store" });
-      const payload = await response.json();
-      const quote = payload.quotes?.[code];
-      name = quote?.name || name;
-      if (quote) setQuotes((current) => ({ ...current, [code]: quote }));
-    } catch {
-      // 行情服务暂不可用时仍保存代码，稍后自动刷新名称与行情。
-    }
-    const saved = await saveWatchlist([{ code, name: name || `股票${code}`, addedAt: new Date().toISOString() }, ...watchlist]);
-    if (saved) notify(`已将 ${name || code} 加入观察池`);
-    return saved;
-  };
-
-  const removeWatchStock = async (code) => {
-    const saved = await saveWatchlist(watchlist.filter((stock) => stock.code !== code));
-    if (saved) notify("已移出观察池");
-  };
-
-  const reorderWatchStocks = async (sourceCode, targetCode) => {
-    if (!sourceCode || sourceCode === targetCode) return;
-    const nextStocks = [...watchlist];
-    const sourceIndex = nextStocks.findIndex((stock) => stock.code === sourceCode);
-    const targetIndex = nextStocks.findIndex((stock) => stock.code === targetCode);
-    if (sourceIndex < 0 || targetIndex < 0) return;
-    const [moved] = nextStocks.splice(sourceIndex, 1);
-    nextStocks.splice(targetIndex, 0, moved);
-    const saved = await saveWatchlist(nextStocks);
-    if (saved) notify("观察池顺序已更新");
-  };
-
-  const addWatchRelation = async (sourceCode, rawInput) => {
-    const input = String(rawInput || "").trim();
-    let code = input.replace(/\D/g, "");
-    let matched = null;
-    if (!/^\d{6}$/.test(code)) {
-      const candidates = Array.from(new Map([
-        ...stockUniverse.map((stock) => [stock.code, stock]),
-        ...stockMap.stocks.map((stock) => [stock.code, stock])
-      ]).values());
-      const exact = candidates.filter((stock) => String(stock.name || "").trim() === input);
-      const partial = candidates.filter((stock) => String(stock.name || "").trim().includes(input));
-      const matches = exact.length ? exact : partial;
-      if (matches.length !== 1) {
-        notify(matches.length ? `找到 ${matches.length} 只匹配股票，请输入更完整的名称或代码` : "未识别该股票名称，请输入完整名称或 6 位代码");
-        return false;
-      }
-      matched = matches[0];
-      code = matched.code;
-    }
-    if (code === sourceCode) {
-      notify("不能将股票自身添加为联动股票");
-      return false;
-    }
-    const source = watchlist.find((stock) => stock.code === sourceCode);
-    if (!source || source.relatedStocks?.some((stock) => stock.code === code)) {
-      notify("该股票已在此联动列表中");
-      return false;
-    }
-    let name = matched?.name || stockUniverse.find((stock) => stock.code === code)?.name || stockMap.stocks.find((stock) => stock.code === code)?.name || "";
-    try {
-      const response = await fetch(`/api/quotes?codes=${encodeURIComponent(code)}`, { cache: "no-store" });
-      const payload = await response.json();
-      const quote = payload.quotes?.[code];
-      name = quote?.name || name;
-      if (quote) setQuotes((current) => ({ ...current, [code]: quote }));
-    } catch {}
-    const saved = await saveWatchlist(watchlist.map((stock) => stock.code === sourceCode ? {
-      ...stock,
-      relatedStocks: [...(stock.relatedStocks || []), { code, name: name || `股票${code}` }]
-    } : stock));
-    if (saved) notify(`已添加联动股票 ${name || code}`);
-    return saved;
-  };
-
-  const removeWatchRelation = async (sourceCode, relatedCode) => {
-    const saved = await saveWatchlist(watchlist.map((stock) => stock.code === sourceCode ? {
-      ...stock,
-      relatedStocks: (stock.relatedStocks || []).filter((related) => related.code !== relatedCode)
-    } : stock));
-    if (saved) notify("已移出联动列表");
-  };
-
-  const updateWatchRelationNote = async (sourceCode, relatedCode, note) => {
-    const saved = await saveWatchlist(watchlist.map((stock) => stock.code === sourceCode ? {
-      ...stock,
-      relatedStocks: (stock.relatedStocks || []).map((related) => related.code === relatedCode ? { ...related, note: String(note || "").slice(0, 200) } : related)
-    } : stock));
-    if (saved) notify("联动备注已保存");
-  };
+  const allCodes = useMemo(() => Array.from(new Set(stockMap.stocks.map((stock) => stock.code))), [stockMap]);
 
   useEffect(() => {
     if (!ready || !visibleSectors.length) return;
@@ -3104,7 +2867,7 @@ export default function Home() {
         cache: "no-store"
       });
       const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || "璇诲彇鏈湴5鍒嗛挓鏁版嵁澶辫触");
+      if (!response.ok) throw new Error(payload.error || "读取本地 5 分钟数据失败");
       if (!isCurrentRequest()) return null;
       setDailyScanProgress(payload.source === "local" ? `${payload.date} 行情读取完成，正在统计 ${payload.totalStocks} 只股票的涨停与板块样本...` : `${payload.date} 历史行情已补全，正在统计 ${payload.totalStocks} 只股票的涨停与板块样本...`);
       setDailyScanProgressValue(35);
@@ -3237,9 +3000,30 @@ export default function Home() {
 
   if (!ready) return <main className="loading-screen">正在读取产业分类 JSON...</main>;
 
+  if (workspaceView === "topics") return <TopicLibrary universe={stockUniverse} stocks={stockMap.stocks} onExit={() => setWorkspaceView("library")} />;
+
   return (
     <StockKlineContext.Provider value={{ openKline: setKlineStock }}>
     <main className="app-shell">
+      <header className="library-bar">
+        <button className="library-home" title="返回首页" onClick={() => { backToCollections(); setQuery(""); }}>
+          <FolderTree size={23} />股票分类库
+        </button>
+        <nav aria-label="工作区">
+          <button className={`workspace-tab ${workspaceView === "library" ? "active" : ""}`} onClick={() => setWorkspaceView("library")}><LayoutDashboard size={16} /> 产业分类</button>
+          <button type="button" className="workspace-tab topics-entry" onClick={() => setWorkspaceView("topics")}><Network size={15} /> 自定义题材库</button>
+          <button type="button" className={`workspace-tab ${workspaceView === "stock-picker" ? "active" : ""}`} aria-pressed={workspaceView === "stock-picker"} onClick={() => setWorkspaceView(view => view === "stock-picker" ? "library" : "stock-picker")}><ListChecks size={16} /> 每日选股</button>
+        </nav>
+        <div className="library-status">
+          <span className={`quote-clock ${quoteStatus}`} title={quoteTimestampTitle} aria-label={quoteTimestampTitle || quoteUpdatedAt || "行情时间未知"}><Clock3 size={14} /><b>{quoteMode === "daily" ? "日线" : "实时"}</b> {quoteUpdatedAt || "行情时间未知"}</span>
+          <button type="button" className={`market-environment ${marketEnvironment?.tone || marketEnvironmentStatus}`} aria-haspopup="dialog" aria-expanded={marketEnvironmentOpen} onClick={() => setMarketEnvironmentOpen(true)}>
+            <BarChart3 size={15} aria-hidden="true" />
+            <span>市场环境</span>
+            <b>{marketEnvironmentStatus === "loading" ? "读取中" : marketEnvironment ? (marketEnvironment.tone === "strong" ? "偏强" : marketEnvironment.tone === "weak" ? "偏弱" : "平衡") : "暂无数据"}</b>
+          </button>
+        </div>
+      </header>
+      <div className="library-frame">
       <aside
         className={`sidebar ${sidebarOpen ? "" : "collapsed"} ${sidebarLevel !== "collections" ? "in-taxonomy" : ""}`}
         style={sidebarOpen ? { width: sidebarWidth, flexBasis: sidebarWidth } : undefined}
@@ -3248,14 +3032,13 @@ export default function Home() {
           <div className="brand-mark"><FolderTree size={20} /></div>
           {sidebarOpen && (
             <div>
-              <strong>{sidebarLevel === "collections" ? "产业分类库" : (collection?.name || "产业书页")}</strong>
-              <span>{sidebarLevel === "collections" ? "JSON ATLAS" : `${visibleSectors.length} 条一级 · ${filterTradableStocks(currentCollectionStocks, quotes).length} 只股票`}</span>
+              <strong>{sidebarLevel === "collections" ? "产业书页" : (collection?.name || "产业书页")}</strong>
+              <span>{sidebarLevel === "collections" ? "双击书页进入分类" : `${visibleSectors.length} 条一级 · ${filterTradableStocks(currentCollectionStocks, quotes).length} 只股票`}</span>
             </div>
           )}
         </div>
         {sidebarOpen && (
           <>
-            <div className="side-label">产业书页</div>
             <nav className="collection-nav">
               {collections.collections.map((item, index) => {
                 const linkedSectors = (taxonomy.sectors || []).filter((sector) => (item.primary_sectors || []).includes(sector.name));
@@ -3291,7 +3074,6 @@ export default function Home() {
               <button className="add-collection" onClick={() => setModal("collection")}><Plus size={13} /> 添加产业书页</button>
             </nav>
             <button className="add-sector compact-action" onClick={exportData}><Download size={16} /> 导出整包 JSON</button>
-            <button type="button" className="agent-entry collection-agent-entry" onClick={() => setAgentOpen(true)}><Bot size={17} /><span><strong>GPT 智能研判</strong><small>选择系统数据后与 GPT 对话</small></span><ChevronRight size={15} /></button>
             {sidebarLevel !== "collections" && (
               <div className="sidebar-taxonomy-pane">
                 <button className="sidebar-back" onClick={backToCollections}>← 产业书页</button>
@@ -3414,16 +3196,15 @@ export default function Home() {
                   </>
                 )}
                 <button className="add-sector compact-action sidebar-export-action" onClick={exportData}><Download size={16} /> 导出整包 JSON</button>
-                <button type="button" className="agent-entry" onClick={() => setAgentOpen(true)}><Bot size={17} /><span><strong>GPT 智能研判</strong><small>选择系统数据后与 GPT 对话</small></span><ChevronRight size={15} /></button>
               </div>
             )}
             <div className="side-footer json-status">
-              <span>{writable ? "JSON 自动保存中" : "JSON 保存已暂停"}</span>
-              <span>{validation.ok ? "校验通过" : `${validation.errors.length} 个错误`}</span>
+              <span><Database size={14} />{writable ? "JSON 自动保存中" : "JSON 保存已暂停"}</span>
+              <span className={validation.ok ? "valid" : "invalid"}>{validation.ok ? <Check size={14} /> : <AlertTriangle size={14} />}{validation.ok ? "校验通过" : `${validation.errors.length} 个错误`}</span>
             </div>
           </>
         )}
-        <button className="collapse-btn" onClick={() => setSidebarOpen((value) => !value)}>
+        <button title={sidebarOpen ? "收起目录" : "展开目录"} className="collapse-btn" onClick={() => setSidebarOpen((value) => !value)}>
           {sidebarOpen ? <PanelLeftClose size={18} /> : <PanelLeftOpen size={18} />}
         </button>
         {sidebarOpen && <div className="sidebar-resizer" onMouseDown={() => setIsResizingSidebar(true)} title="拖拽调整侧边栏宽度" />}
@@ -3434,53 +3215,27 @@ export default function Home() {
           <div className="topbar-controls">
             <div className="search">
               <Search size={18} />
-              <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="全局搜索：股票代码、名称、一级/二级/三级、产品标签..." />
+              <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="全局搜索股票代码、名称、板块或产品标签" />
               {query && <button onClick={() => setQuery("")}><X size={16} /></button>}
             </div>
             <label className="daily-date-picker" title="周期回放起始日期"><span>周期起始</span><input type="date" value={cycleReplayStartDate} max={dailyScanDate || undefined} onChange={(event) => { dailyScanRequestRef.current += 1; setCycleReplayStartDate(event.target.value); setMainlineReplayScores(null); setSystemMainline(null); setDailyScanProgress(""); }} /></label>
             <label className="daily-date-picker" title="选择扫描截止日期"><span>截止日期</span><input type="date" value={dailyScanDate} min={cycleReplayStartDate || undefined} onChange={(event) => { dailyScanRequestRef.current += 1; setDailyScanDate(event.target.value); setMainlineReplayScores(null); setDailyScan(null); setSystemMainline(null); setDailyScanProgress(""); setDailyScanLoading(false); }} /></label>
           </div>
-          <button type="button" className={`market-environment ${marketEnvironment?.tone || marketEnvironmentStatus}`} aria-haspopup="dialog" aria-expanded={marketEnvironmentOpen} onClick={() => setMarketEnvironmentOpen(true)}>
-            <BarChart3 size={15} aria-hidden="true" />
-            <span>市场环境</span>
-            <b>{marketEnvironmentStatus === "loading" ? "读取中" : marketEnvironment ? (marketEnvironment.tone === "strong" ? "偏强" : marketEnvironment.tone === "weak" ? "偏弱" : "平衡") : "暂无数据"}</b>
-          </button>
-          <div className="top-stats">
-            <span><b>{collections.collections.length}</b> 产业书页</span>
-            <span><b>{visibleSectors.length}</b> 当前一级</span>
-            <span><b>{primary?.secondary_sectors?.length || 0}</b> 二级方向</span>
-            <span><b>{stockMap.stocks.length}</b> 股票</span>
-            <span><b>{dailyThemes.length}</b> 动态题材日</span>
-            <span className={`quote-clock ${quoteStatus}`} title={quoteTimestampTitle} aria-label={quoteTimestampTitle || quoteUpdatedAt || "行情时间未知"}><b>{quoteMode === "daily" ? "定" : "实"}</b> {quoteUpdatedAt || "行情时间未知"}</span>
-            <button type="button" className="notes-toggle agent-topbar" onClick={() => setAgentOpen(true)}><Bot size={15} /> GPT 研判</button>
-            <button type="button" className={`notes-toggle ${workspaceView === "stock-picker" ? "active" : ""}`} aria-pressed={workspaceView === "stock-picker"} onClick={() => setWorkspaceView(view => view === "stock-picker" ? "library" : "stock-picker")}>每日选股</button>
-            <button type="button" className={`notes-toggle ${workspaceView === "ladder" ? "active" : ""}`} onClick={() => setWorkspaceView((view) => view === "ladder" ? "library" : "ladder")}><Layers3 size={15} /> 连板梯队</button>
-            <button className={`notes-toggle ${workspaceView === "watchlist" ? "active" : ""}`} onClick={() => setWorkspaceView((view) => view === "watchlist" ? "library" : "watchlist")}><Eye size={15} /> 观察池</button>
-            <button className={`notes-toggle ${workspaceView === "notes" ? "active" : ""}`} onClick={() => setWorkspaceView((view) => view === "notes" ? "library" : "notes")}><LockKeyhole size={15} /> 笔记</button>
-          </div>
+
         </header>
 
         <div className="content taxonomy-content">
+          {workspaceView === "library" && !query.trim() && sidebarLevel === "collections" && (
+            <div className="top-stats">
+              <span><Library size={18} /><b>{collections.collections.length}</b> 产业书页</span>
+              <span><FolderTree size={18} /><b>{visibleSectors.length}</b> 当前一级</span>
+              <span><Layers3 size={18} /><b>{primary?.secondary_sectors?.length || 0}</b> 二级方向</span>
+              <span><Building2 size={18} /><b>{stockMap.stocks.length}</b> 股票</span>
+              <span><CalendarDays size={18} /><b>{dailyThemes.length}</b> 动态题材日</span>
+            </div>
+          )}
           {workspaceView === "stock-picker" ? (
             <StockPickerPanel />
-          ) : workspaceView === "ladder" ? (
-            <SectorLimitLadder taxonomy={taxonomy} initialDate={dailyScan?.date || dailyScanDate} initialPrimary={primary?.name} onOpenStock={(stock, date) => setKlineStock({ code: stock.code, name: stock.name, ladderDate: date })} />
-          ) : workspaceView === "watchlist" ? (
-            <WatchlistPanel stocks={watchlist} stockUniverse={stockUniverse} stockMap={stockMap} quotes={quotes} onAdd={addWatchStock} onRemove={removeWatchStock} onReorder={reorderWatchStocks} onAddRelation={addWatchRelation} onRemoveRelation={removeWatchRelation} onUpdateRelationNote={updateWatchRelationNote} />
-          ) : workspaceView === "notes" ? (
-            <NotesPanel
-              notes={notes}
-              taxonomy={taxonomy}
-              stocks={stockUniverse.length ? stockUniverse : stockMap.stocks}
-              selectedNoteId={selectedNoteId}
-              status={notesStatus}
-              loadError={notesLoadError}
-              onSelect={setSelectedNoteId}
-              onCreate={createNote}
-              onSave={updateNote}
-              onDelete={deleteNote}
-              onRetry={() => setNotesReloadKey((value) => value + 1)}
-            />
           ) : query.trim() ? (
             <GlobalSearchPanel
               keyword={query}
@@ -3595,6 +3350,8 @@ export default function Home() {
         </div>
       </section>
 
+      </div>
+
       {modalType === "collection" && <CollectionModal onClose={() => setModal(null)} onSubmit={addCollection} />}
       {marketEnvironmentOpen && <MarketEnvironmentModal environment={marketEnvironment} environmentStatus={marketEnvironmentStatus} turnoverHistory={marketTurnoverHistory} turnoverStatus={marketTurnoverStatus} turnoverMethodology={marketTurnoverMethodology} onClose={() => setMarketEnvironmentOpen(false)} />}
       {modalType === "renameCollection" && <RenameModal title="更改产业书页名称" subtitle="仅修改书页名称，不会影响其下的一级主线和股票归属。" currentName={modal.name} onClose={() => setModal(null)} onSubmit={renameCollection} />}
@@ -3654,516 +3411,8 @@ export default function Home() {
       )}
       {toast && <div className="toast"><Check size={16} /> {toast}</div>}
       {klineStock && <DailyKlineModal stock={klineStock} endDate={dailyScan?.date || dailyScanDate} onClose={() => setKlineStock(null)} />}
-      {agentOpen && (
-        <div className="agent-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setAgentOpen(false); }}>
-          <section className="agent-dialog-frame" role="dialog" aria-modal="true" aria-label="GPT 智能研判">
-            <AgentWorkspace embedded initialDate={dailyScan?.date || dailyScanDate} onClose={() => setAgentOpen(false)} />
-          </section>
-        </div>
-      )}
     </main>
     </StockKlineContext.Provider>
-  );
-}
-
-function NotesPanel({ notes, taxonomy, stocks, selectedNoteId, status, loadError, onSelect, onCreate, onSave, onDelete, onRetry }) {
-  const selectedNote = notes.find((note) => note.id === selectedNoteId) || notes[0];
-  const [noteQuery, setNoteQuery] = useState("");
-  const filteredNotes = useMemo(() => {
-    const keyword = noteQuery.trim().toLowerCase();
-    if (!keyword) return notes;
-    return notes.filter((note) => `${note.title}\n${note.content}`.toLowerCase().includes(keyword));
-  }, [noteQuery, notes]);
-  const mainlineTokens = useMemo(() => {
-    const tokens = new Map();
-    const register = (name, level, path) => {
-      const value = String(name || "").trim();
-      if (value.length < 2) return;
-      const current = tokens.get(value);
-      if (!current || level > current.level) tokens.set(value, { level, path });
-    };
-    for (const primary of taxonomy?.sectors || []) {
-      register(primary.name, 1, primary.name);
-      for (const secondary of primary.secondary_sectors || []) {
-        register(secondary.name, 2, `${primary.name} / ${secondary.name}`);
-        for (const tertiary of secondary.tertiary_sectors || []) {
-          const detail = tertiaryDetail(tertiary);
-          register(detail.name, 3, `${primary.name} / ${secondary.name} / ${detail.name}`);
-        }
-      }
-    }
-    return [...tokens.entries()].sort(([left], [right]) => right.length - left.length);
-  }, [taxonomy]);
-  const stockNameTokens = useMemo(() => {
-    const byName = new Map();
-    for (const stock of stocks || []) {
-      const name = String(stock.name || "").trim();
-      if (name.length < 2 || name.length > 4 || !/^[A-Za-z*\u4e00-\u9fff]+$/.test(name)) continue;
-      if (!byName.has(name)) byName.set(name, stock);
-    }
-    return [...byName.entries()].sort(([left], [right]) => right.length - left.length);
-  }, [stocks]);
-  const stockNamesByLength = useMemo(() => {
-    const names = new Map();
-    for (const [name, stock] of stockNameTokens) names.set(name, stock);
-    return names;
-  }, [stockNameTokens]);
-  const stockCodes = useMemo(() => {
-    const codes = new Map();
-    for (const stock of stocks || []) {
-      const code = String(stock.code || "").trim();
-      if (/^\d{6}$/.test(code) && !codes.has(code)) codes.set(code, stock);
-    }
-    return codes;
-  }, [stocks]);
-  const notesByDate = useMemo(() => {
-    const years = new Map();
-    for (const note of filteredNotes) {
-      const date = new Date(note.createdAt);
-      const validDate = Number.isNaN(date.getTime()) ? new Date(note.updatedAt) : date;
-      const year = String(validDate.getFullYear());
-      const month = String(validDate.getMonth() + 1).padStart(2, "0");
-      const day = String(validDate.getDate()).padStart(2, "0");
-      if (!years.has(year)) years.set(year, new Map());
-      const months = years.get(year);
-      if (!months.has(month)) months.set(month, new Map());
-      const days = months.get(month);
-      if (!days.has(day)) days.set(day, []);
-      days.get(day).push(note);
-    }
-    return [...years.entries()].sort(([a], [b]) => b.localeCompare(a)).map(([year, months]) => ({
-      year,
-      months: [...months.entries()].sort(([a], [b]) => b.localeCompare(a)).map(([month, days]) => ({
-        month,
-        days: [...days.entries()].sort(([a], [b]) => b.localeCompare(a)).map(([day, dayNotes]) => ({ day, notes: dayNotes }))
-      }))
-    }));
-  }, [filteredNotes]);
-  const [title, setTitle] = useState("");
-  const [content, setContent] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [saveState, setSaveState] = useState("");
-  const [openYears, setOpenYears] = useState({});
-  const [openMonths, setOpenMonths] = useState({});
-  const lastSavedRef = useRef("");
-  const ignoreNextAutoSaveRef = useRef(false);
-  const noteEditorRef = useRef(null);
-  const contentHistoryRef = useRef({ entries: [], index: -1 });
-
-  const escapeNoteHtml = (text) => String(text || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\"/g, "&quot;");
-  const renderNoteInlineHtml = (line) => String(line || "")
-    .split(/(#(?:\d{6}|[A-Za-z*\u4e00-\u9fff]+)#)/g)
-    .map((part) => {
-      const renderMainlines = (text) => {
-        if (!mainlineTokens.length) return escapeNoteHtml(text);
-        const pattern = new RegExp(`(${mainlineTokens.map(([name]) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "g");
-        return text.split(pattern).map((fragment) => {
-          const match = mainlineTokens.find(([name]) => name === fragment);
-          if (!match) return escapeNoteHtml(fragment);
-          const [, mainline] = match;
-          return `<mark class="note-mainline-token note-mainline-level-${mainline.level}" title="${escapeNoteHtml(`${mainline.level}级主线 · ${mainline.path}`)}">${escapeNoteHtml(fragment)}</mark>`;
-        }).join("");
-      };
-      const renderStocks = (text) => {
-        if (!stockNamesByLength.size && !stockCodes.size) return renderMainlines(text);
-        const fragments = [];
-        let plainText = "";
-        let index = 0;
-        const flushPlainText = () => {
-          if (plainText) fragments.push(renderMainlines(plainText));
-          plainText = "";
-        };
-        while (index < text.length) {
-          let matchedName = "";
-          let stock = null;
-          const codeCandidate = text.slice(index, index + 6);
-          const before = index > 0 ? text[index - 1] : "";
-          const after = text[index + 6] || "";
-          if (/^\d{6}$/.test(codeCandidate) && !/\d/.test(before) && !/\d/.test(after)) {
-            stock = stockCodes.get(codeCandidate) || null;
-            if (stock) matchedName = codeCandidate;
-          }
-          for (let length = 4; length >= 2; length -= 1) {
-            if (stock) break;
-            const candidate = text.slice(index, index + length);
-            const candidateStock = stockNamesByLength.get(candidate);
-            if (candidateStock) {
-              matchedName = candidate;
-              stock = candidateStock;
-              break;
-            }
-          }
-          if (!stock) {
-            plainText += text[index];
-            index += 1;
-            continue;
-          }
-          flushPlainText();
-          fragments.push(`<mark class="stock-note-token" title="${escapeNoteHtml(`${stock.name} · ${stock.code}`)}">${escapeNoteHtml(matchedName)}</mark>`);
-          index += matchedName.length;
-        }
-        flushPlainText();
-        return fragments.join("");
-      };
-      if (!part.startsWith("#") || !part.endsWith("#")) return renderStocks(part);
-      const token = escapeNoteHtml(part.slice(1, -1));
-      return `<span class="stock-note-delimiter" contenteditable="false">#</span><mark class="stock-note-token">${token}</mark><span class="stock-note-delimiter" contenteditable="false">#</span>`;
-    })
-    .join("");
-  const noteEditorHtml = (value) => String(value || "").split("\n").map((line, index) => {
-    const heading = line.match(/^(#{1,6})\s+(.*)$/);
-    if (!heading) return `<div class="note-line">${renderNoteInlineHtml(line) || "\u200b"}</div>`;
-    const level = heading[1].length;
-    const headingContent = heading[2] ? renderNoteInlineHtml(heading[2]) : `<span class="note-heading-caret" data-placeholder="${level}级标题">\u200b</span>`;
-    return `<div id="note-heading-${index}" class="note-heading note-heading-level-${level}" data-note-heading="${level}">${headingContent}</div>`;
-  }).join("");
-
-  const editorNodeValue = (node) => {
-    if (node.nodeType === Node.TEXT_NODE) return node.textContent || "";
-    if (node.nodeName === "BR") return "";
-    // Do not use innerText here. Browsers expose an empty rich-text line and
-    // a regular space as different visual DOM shapes (<br>, NBSP, etc.), and
-    // innerText can add another newline before editorContentValue joins lines.
-    // Each top-level note block must map to exactly one logical text line.
-    const plainText = () => (node.textContent || "").replace(/\u200b/g, "").replace(/\u00a0/g, " ");
-    if (node.classList?.contains("note-heading")) return `${"#".repeat(Number(node.dataset.noteHeading || 1))} ${plainText()}`;
-    if (node.classList?.contains("note-line")) return plainText();
-    return node.textContent || "";
-  };
-
-  const editorContentValue = (editor) => Array.from(editor.childNodes).map(editorNodeValue).join("\n");
-
-  const replaceStockCodes = (value) => String(value || "").replace(/\b\d{6}\b/g, (code) => {
-    const stock = stockCodes.get(code);
-    return stock?.name || code;
-  });
-
-  useEffect(() => {
-    const snapshot = selectedNote ? JSON.stringify({ title: selectedNote.title, content: selectedNote.content }) : "";
-    lastSavedRef.current = snapshot;
-    ignoreNextAutoSaveRef.current = true;
-    setTitle(selectedNote?.title || "");
-    setContent(selectedNote?.content || "");
-    contentHistoryRef.current = { entries: [{ content: selectedNote?.content || "", caret: 0 }], index: 0 };
-    setSaveState("");
-    if (noteEditorRef.current) noteEditorRef.current.innerHTML = noteEditorHtml(selectedNote?.content || "");
-  }, [selectedNote?.id]);
-
-  useEffect(() => {
-    const storedContent = selectedNote?.content || "";
-    if (noteEditorRef.current && storedContent && document.activeElement !== noteEditorRef.current) {
-      noteEditorRef.current.innerHTML = noteEditorHtml(storedContent);
-    }
-  }, [stockNameTokens, stockCodes, selectedNote?.id]);
-
-  const save = async (automatic = false) => {
-    if (!selectedNote) return;
-    const snapshot = JSON.stringify({ title: title.trim() || "未命名笔记", content });
-    if (snapshot === lastSavedRef.current) {
-      if (!automatic) setSaveState("已保存");
-      return;
-    }
-    setSaving(true);
-    setSaveState(automatic ? "自动保存中…" : "保存中…");
-    const saved = await onSave(selectedNote.id, { title: title.trim() || "未命名笔记", content });
-    setSaving(false);
-    if (saved) {
-      lastSavedRef.current = snapshot;
-      setSaveState(automatic ? "已自动保存" : "已保存");
-    } else {
-      setSaveState("保存失败");
-    }
-  };
-
-  useEffect(() => {
-    if (!selectedNote) return undefined;
-    if (ignoreNextAutoSaveRef.current) {
-      ignoreNextAutoSaveRef.current = false;
-      return undefined;
-    }
-    const snapshot = JSON.stringify({ title: title.trim() || "未命名笔记", content });
-    if (snapshot === lastSavedRef.current) return undefined;
-    setSaveState("等待自动保存…");
-    const timer = window.setTimeout(() => save(true), 800);
-    return () => window.clearTimeout(timer);
-  }, [title, content, selectedNote?.id]);
-
-  const restoreCaret = (editor, offset) => {
-    const children = Array.from(editor.childNodes);
-    let remaining = offset;
-    for (let index = 0; index < children.length; index += 1) {
-      const child = children[index];
-      const textLength = editorNodeValue(child).replace(/^#{1,6}\s+/, "").length;
-      if (remaining <= textLength) {
-        const walker = document.createTreeWalker(child, NodeFilter.SHOW_TEXT);
-        let node = walker.nextNode();
-        let localOffset = remaining;
-        while (node) {
-          const nodeLength = node.nodeValue.replace(/\u200b/g, "").length;
-          if (localOffset <= nodeLength) {
-            const range = document.createRange();
-            range.setStart(node, Math.min(node.nodeValue.length, Math.max(0, localOffset)));
-            range.collapse(true);
-            const selection = window.getSelection();
-            selection.removeAllRanges();
-            selection.addRange(range);
-            return;
-          }
-          localOffset -= nodeLength;
-          node = walker.nextNode();
-        }
-      }
-      remaining -= textLength;
-      if (index < children.length - 1) remaining -= 1;
-    }
-    editor.focus();
-  };
-
-  const recordContentHistory = (nextContent, caret) => {
-    const history = contentHistoryRef.current;
-    const current = history.entries[history.index];
-    if (current?.content === nextContent) {
-      current.caret = caret;
-      return;
-    }
-    const entries = [...history.entries.slice(0, history.index + 1), { content: nextContent, caret }].slice(-120);
-    contentHistoryRef.current = { entries, index: entries.length - 1 };
-  };
-
-  const syncRichNoteContent = (event) => {
-    const editor = event.currentTarget;
-    const caretOffset = rawCaretOffset(editor);
-    const rawContent = editorContentValue(editor).replace(/\r/g, "");
-    const normalizedContent = normalizeNumericHeadingPrefixes(rawContent);
-    const nextContent = replaceStockCodes(normalizedContent);
-    const normalizedBeforeCaret = normalizeNumericHeadingPrefixes(rawContent.slice(0, caretOffset));
-    const nextCaret = visibleNoteCaretOffset(replaceStockCodes(normalizedBeforeCaret));
-    if (nextContent !== rawContent) {
-      editor.innerHTML = noteEditorHtml(nextContent);
-      restoreCaret(editor, nextCaret);
-    }
-    recordContentHistory(nextContent, nextCaret);
-    setContent(nextContent);
-  };
-
-  const normalizeNoteEditor = (event) => {
-    const editor = event.currentTarget;
-    const nextContent = replaceStockCodes(normalizeNumericHeadingPrefixes(editorContentValue(editor).replace(/\r/g, "")));
-    if (editor.innerHTML !== noteEditorHtml(nextContent)) editor.innerHTML = noteEditorHtml(nextContent);
-  };
-
-  const insertNoteLineBreak = (event) => {
-    if (event.key !== "Enter") return;
-    event.preventDefault();
-    const editor = event.currentTarget;
-    // A <br> inside a rendered note line is not part of editorContentValue(),
-    // so the first Enter could be lost during normalization.  Update the
-    // canonical newline representation directly, then rebuild once and place
-    // the selection at the newly created line.
-    const rawContent = editorContentValue(editor).replace(/\r/g, "");
-    const caret = rawCaretOffset(editor);
-    const caretMarker = "\uE000";
-    const nextContent = `${rawContent.slice(0, caret)}\n${rawContent.slice(caret)}`;
-    const nextCaret = caret + 1;
-    recordContentHistory(nextContent, nextCaret);
-    setContent(nextContent);
-    editor.innerHTML = noteEditorHtml(`${rawContent.slice(0, caret)}\n${caretMarker}${rawContent.slice(caret)}`);
-    editor.focus();
-    const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
-    let caretNode = walker.nextNode();
-    while (caretNode && !caretNode.nodeValue.includes(caretMarker)) caretNode = walker.nextNode();
-    if (!caretNode) {
-      restoreCaret(editor, nextCaret);
-      return;
-    }
-    const markerOffset = caretNode.nodeValue.indexOf(caretMarker);
-    caretNode.nodeValue = caretNode.nodeValue.replace(caretMarker, "");
-    const range = document.createRange();
-    range.setStart(caretNode, markerOffset);
-    range.collapse(true);
-    const selection = window.getSelection();
-    selection.removeAllRanges();
-    selection.addRange(range);
-  };
-
-  const rawCaretOffset = (editor) => {
-    const selection = window.getSelection();
-    if (!selection?.rangeCount || !editor.contains(selection.anchorNode)) return editorContentValue(editor).length;
-    const children = Array.from(editor.childNodes);
-    const directOffset = selection.anchorNode === editor ? selection.anchorOffset : -1;
-    const rowIndex = directOffset >= 0 ? Math.min(directOffset, children.length - 1) : children.findIndex((child) => child === selection.anchorNode || child.contains(selection.anchorNode));
-    if (rowIndex < 0) return editorContentValue(editor).length;
-    const rows = children.map(editorNodeValue);
-    const beforeLength = canonicalNoteCaretOffset(rows, rowIndex);
-    if (directOffset >= 0) return directOffset >= children.length ? editorContentValue(editor).length : beforeLength;
-    const row = children[rowIndex];
-    const range = document.createRange();
-    range.selectNodeContents(row);
-    range.setEnd(selection.anchorNode, selection.anchorOffset);
-    const headingLevel = row.classList?.contains("note-heading") ? Number(row.dataset.noteHeading || 1) : 0;
-    return canonicalNoteCaretOffset(rows, rowIndex, range.toString().replace(/\u00a0/g, " ").length, headingLevel);
-  };
-
-  const moveContentHistory = (editor, direction) => {
-    const history = contentHistoryRef.current;
-    const nextIndex = Math.min(history.entries.length - 1, Math.max(0, history.index + direction));
-    if (nextIndex === history.index) return;
-    const entry = history.entries[nextIndex];
-    contentHistoryRef.current = { ...history, index: nextIndex };
-    setContent(entry.content);
-    editor.innerHTML = noteEditorHtml(entry.content);
-    restoreCaret(editor, entry.caret);
-  };
-
-  const deleteNoteCharacter = (event) => {
-    if (event.key !== "Backspace" && event.key !== "Delete") return false;
-    const selection = window.getSelection();
-    if (!selection?.isCollapsed) return false;
-    event.preventDefault();
-    const editor = event.currentTarget;
-    const rawContent = editorContentValue(editor).replace(/\r/g, "");
-    const caret = rawCaretOffset(editor);
-    const start = event.key === "Backspace" ? Math.max(0, caret - 1) : caret;
-    const end = event.key === "Backspace" ? caret : Math.min(rawContent.length, caret + 1);
-    if (start === end) return true;
-    const nextContent = `${rawContent.slice(0, start)}${rawContent.slice(end)}`;
-    const nextCaret = nextContent.slice(0, start).replace(/^#{1,6}\s+/gm, "").length;
-    recordContentHistory(nextContent, nextCaret);
-    setContent(nextContent);
-    editor.innerHTML = noteEditorHtml(nextContent);
-    restoreCaret(editor, nextCaret);
-    return true;
-  };
-
-  const handleNoteKeyDown = (event) => {
-    const shortcut = event.ctrlKey || event.metaKey;
-    const key = event.key.toLowerCase();
-    if (shortcut && key === "s") {
-      event.preventDefault();
-      save();
-      return;
-    }
-    if (shortcut && key === "z") {
-      event.preventDefault();
-      moveContentHistory(event.currentTarget, event.shiftKey ? 1 : -1);
-      return;
-    }
-    if (shortcut && key === "y") {
-      event.preventDefault();
-      moveContentHistory(event.currentTarget, 1);
-      return;
-    }
-    if (deleteNoteCharacter(event)) return;
-    insertNoteLineBreak(event);
-  };
-
-
-  const noteOutline = useMemo(() => String(content || "").split("\n").map((line, index) => {
-    const heading = line.match(/^(#{1,6})\s+(.+)$/);
-    return heading ? { level: heading[1].length, text: heading[2], index } : null;
-  }).filter(Boolean), [content]);
-  const noteCharacterCount = useMemo(() => countVisibleNoteCharacters(content), [content]);
-
-  return (
-    <section className="notes-panel">
-      <aside className="notes-list">
-        <div className="notes-list-heading"><div><h2>笔记</h2></div><button className="primary" onClick={onCreate} disabled={status !== "ready"}><Plus size={15} /> {status === "loading" ? "读取中…" : "新建"}</button></div>
-        <div className="note-search"><Search size={15} /><input value={noteQuery} onChange={(event) => setNoteQuery(event.target.value)} placeholder="搜索笔记标题或正文" aria-label="搜索笔记" />{noteQuery && <button onClick={() => setNoteQuery("")} aria-label="清除搜索"><X size={14} /></button>}</div>
-        <div className="notes-date-tree">
-          {notesByDate.map(({ year, months }) => <section className="note-year" key={year}>
-            <button className="note-tree-toggle year-toggle" onClick={() => setOpenYears((current) => ({ ...current, [year]: !current[year] }))}>{openYears[year] ? <ChevronDown size={16} /> : <ChevronRight size={16} />}<b>{year} 年</b></button>
-            {openYears[year] && months.map(({ month, days }) => {
-              const monthKey = `${year}-${month}`;
-              return <div className="note-month" key={month}>
-                <button className="note-tree-toggle month-toggle" onClick={() => setOpenMonths((current) => ({ ...current, [monthKey]: !current[monthKey] }))}>{openMonths[monthKey] ? <ChevronDown size={15} /> : <ChevronRight size={15} />}<b>{Number(month)} 月</b></button>
-                {openMonths[monthKey] && days.map(({ day, notes: dayNotes }) => <div className="note-day" key={day}>
-                  {dayNotes.map((note, index) => <button key={note.id} className={`note-list-item ${note.id === selectedNote?.id ? "active" : ""}`} onClick={() => onSelect(note.id)}><b>{index === 0 ? `${Number(day)} 日` : ""}</b><strong>{note.title}</strong></button>)}
-                </div>)}
-              </div>;
-            })}
-          </section>)}
-        </div>
-        {status === "loading" ? <div className="notes-empty" role="status">正在读取本地笔记，请稍候…</div> : status === "error" ? <div className="notes-empty notes-error" role="alert"><span>{loadError || "读取笔记失败"}</span><button onClick={onRetry}>重新读取</button></div> : !notes.length ? <div className="notes-empty">还没有笔记。点击“新建”记录你的研究想法。</div> : !filteredNotes.length && <div className="notes-empty">没有匹配的笔记，换个关键词试试。</div>}
-      </aside>
-      <article className="note-editor">
-        {selectedNote ? <>
-          <div className="note-editor-actions"><div className="note-editor-status"><span>{saveState || `最后修改：${new Date(selectedNote.updatedAt).toLocaleString("zh-CN")}`}</span><span className="note-character-count" aria-label={`正文共 ${noteCharacterCount.toLocaleString("zh-CN")} 字`} title="正文可见字数，不含空格、换行和格式标记">{noteCharacterCount.toLocaleString("zh-CN")} 字</span></div><div><button onClick={() => { if (confirm(`删除笔记「${selectedNote.title}」？`)) onDelete(selectedNote.id); }}><Trash2 size={15} /> 删除</button><button className="primary" disabled={saving} onClick={() => save()}>{saving ? "保存中…" : "立即保存"}</button></div></div>
-          <input className="note-title" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="笔记标题" />
-          <div className="note-stock-hint">股票名称会从全量股票库自动识别；也可输入 <b>#股票代码#</b> 或 <b>#股票名称#</b> 强制标记并隐藏井号。<span className="note-mark-legend"><i className="stock-mark" />股票 <i className="mainline-mark" />三级主线</span><span className="note-shortcut">行首输入 #1–#6 设置标题 · ⌘ + Z 撤销 · ⌘ + Shift + Z 重做 · ⌘ + S 保存</span></div>
-          {noteOutline.length > 0 && <nav className="note-outline" aria-label="文章目录"><strong>目录</strong>{noteOutline.map((item) => <button className={`note-outline-level-${item.level}`} key={item.index} onClick={() => document.getElementById(`note-heading-${item.index}`)?.scrollIntoView({ block: "center", behavior: "smooth" })}>{item.text}</button>)}</nav>}
-          <div className="note-content-shell">
-          <div ref={noteEditorRef} className="note-content note-content-rich" contentEditable suppressContentEditableWarning role="textbox" aria-multiline="true" aria-label="笔记正文；行首输入 #1 到 #6 可设置标题；输入六位股票代码会自动转换为股票名称，也可使用 #股票代码 或 #股票名称 标记重点股票" data-placeholder="写下你的研究、观察或待办事项…" onInput={syncRichNoteContent} onBlur={normalizeNoteEditor} onKeyDownCapture={handleNoteKeyDown} />
-          </div>
-        </> : <div className="empty"><div><StickyNote size={24} /></div><h3>{status === "loading" ? "正在读取笔记" : status === "error" ? "笔记读取失败" : "选择或新建一篇笔记"}</h3><p>{status === "loading" ? "正在从本地 data/notes.json 恢复内容。" : status === "error" ? (loadError || "请重新读取本地笔记。") : "笔记会保存到本地 data/notes.json。"}</p>{status === "error" ? <button className="primary" onClick={onRetry}>重新读取</button> : <button className="primary" disabled={status !== "ready"} onClick={onCreate}><Plus size={16} /> 新建笔记</button>}</div>}
-      </article>
-    </section>
-  );
-}
-
-function WatchlistPanel({ stocks, stockUniverse, stockMap, quotes, onAdd, onRemove, onReorder, onAddRelation, onRemoveRelation, onUpdateRelationNote }) {
-  const [code, setCode] = useState("");
-  const [adding, setAdding] = useState(false);
-  const [expandedCode, setExpandedCode] = useState("");
-  const [relatedInput, setRelatedInput] = useState("");
-  const [relatedAdding, setRelatedAdding] = useState(false);
-  const [draggedCode, setDraggedCode] = useState("");
-  const categoryPathsByCode = useMemo(() => new Map((stockMap.stocks || []).map((stock) => {
-    const paths = (stock.classifications || []).flatMap((classification) => (classification.tertiary_sectors || []).map((tertiary) => [
-      classificationPrimarySector(stock, classification),
-      classification.secondary_sector,
-      tertiary
-    ].filter(Boolean).join(" / ")));
-    return [stock.code, Array.from(new Set(paths))];
-  })), [stockMap]);
-  const submit = async (event) => {
-    event.preventDefault();
-    setAdding(true);
-    const saved = await onAdd(code);
-    if (saved) setCode("");
-    setAdding(false);
-  };
-  const addRelated = async (sourceCode) => {
-    setRelatedAdding(true);
-    const saved = await onAddRelation(sourceCode, relatedInput);
-    if (saved) setRelatedInput("");
-    setRelatedAdding(false);
-  };
-  return (
-    <section className="watchlist-panel">
-      <div className="watchlist-heading">
-        <div>
-          <h2>股票观察池</h2>
-          <p>输入股票代码或完整名称即可加入，联动股票由你在每只股票内手动维护。</p>
-        </div>
-        <div className="watchlist-tools"><strong>{stocks.length} 只</strong></div>
-      </div>
-      <form className="watchlist-form" onSubmit={submit}>
-        <label htmlFor="watchlist-code">股票代码或名称</label>
-        <input id="watchlist-code" value={code} onChange={(event) => setCode(event.target.value)} placeholder="例如：600519 或 贵州茅台" autoComplete="off" />
-        <button className="primary" type="submit" disabled={adding || !code.trim()}>{adding ? "查询中…" : <><Plus size={16} /> 加入观察池</>}</button>
-      </form>
-      {stocks.length ? <div className="watchlist-list">
-        {stocks.map((stock) => {
-          const quote = quotes[stock.code] || {};
-          const expanded = expandedCode === stock.code;
-          const categoryPaths = categoryPathsByCode.get(stock.code) || [];
-          return <article className={`watchlist-row ${expanded ? "expanded" : ""} ${draggedCode === stock.code ? "dragging" : ""}`} key={stock.code} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); onReorder(draggedCode, stock.code); setDraggedCode(""); }}>
-            <div><span className="code">{stock.code}</span><strong><StockName code={stock.code} name={quote.name || stock.name} /></strong></div>
-            <div className="watchlist-categories">{categoryPaths.length ? categoryPaths.map((path) => <span key={path}>{path}</span>) : <span className="unclassified">未归类</span>}</div>
-            <span className={`change ${marketClass(quote.changePct)}`}>{formatPct(quote.changePct)}</span>
-            <span className="price"><small>现价</small>{formatPrice(quote.price)}</span>
-            <button className="watchlist-drag" type="button" draggable onDragStart={(event) => { setDraggedCode(stock.code); event.dataTransfer.effectAllowed = "move"; }} onDragEnd={() => setDraggedCode("")} title="拖动调整顺序" aria-label={`拖动 ${stock.name} 调整顺序`}><GripVertical size={17} /></button>
-            <button className="watchlist-expand" type="button" onClick={() => setExpandedCode((current) => current === stock.code ? "" : stock.code)} aria-expanded={expanded} title={expanded ? "收起联动股票" : "展开联动股票"}>{expanded ? <ChevronDown size={17} /> : <ChevronRight size={17} />}</button>
-            <button className="row-delete" type="button" title="移出观察池" onClick={() => onRemove(stock.code)}><X size={16} /></button>
-            {expanded && <div className="watchlist-detail">
-              <div className="manual-links-heading"><div><h3>联动股票</h3><p>手动添加你认为与该股走势或题材相关的股票。</p></div><strong>{stock.relatedStocks?.length || 0} 只</strong></div>
-              <div className="manual-links-form"><input value={relatedInput} onChange={(event) => setRelatedInput(event.target.value)} placeholder="输入股票代码或名称" aria-label={`为 ${stock.name} 添加联动股票`} /><button type="button" className="primary" disabled={relatedAdding || !relatedInput.trim()} onClick={() => addRelated(stock.code)}>{relatedAdding ? "添加中…" : <><Plus size={14} /> 添加</>}</button></div>
-              {stock.relatedStocks?.length ? <div className="manual-links-list">{stock.relatedStocks.map((related) => <div key={related.code}><span className="code">{related.code}</span><strong><StockName code={related.code} name={quotes[related.code]?.name || related.name} /></strong><span className={`change ${marketClass(quotes[related.code]?.changePct)}`}>{formatPct(quotes[related.code]?.changePct)}</span><span className="price"><small>现价</small>{formatPrice(quotes[related.code]?.price)}</span><input className="relation-note" defaultValue={related.note || ""} placeholder="添加备注，例如：同题材补涨" aria-label={`${related.name} 的联动备注`} onBlur={(event) => { if (event.target.value !== (related.note || "")) onUpdateRelationNote(stock.code, related.code, event.target.value); }} /><button type="button" className="row-delete" title="移出联动列表" onClick={() => onRemoveRelation(stock.code, related.code)}><X size={15} /></button></div>)}</div> : <p className="manual-links-empty">还没有手动添加联动股票。</p>}
-            </div>}
-          </article>;
-        })}
-      </div> : <div className="empty watchlist-empty"><div><Eye size={24} /></div><h3>观察池还是空的</h3><p>输入股票代码或名称，开始跟踪它的最新行情。</p></div>}
-    </section>
   );
 }
 
@@ -4172,7 +3421,7 @@ function GlobalSearchPanel({ keyword, stocks, quotes, onViewAffiliations }) {
     <section className="global-search-panel">
       <div className="section-heading">
         <div>
-          <div className="eyebrow">GLOBAL SEARCH</div>
+          <div className="eyebrow"><Search size={15}/> 全库搜索</div>
           <h2>“{keyword}” 的全库搜索结果</h2>
           <p>匹配股票代码、名称、一级/二级/三级方向、产品标签及长期归属理由。</p>
         </div>
@@ -4384,20 +3633,29 @@ function DailyMarketPanel({ date, cycleReplayStartDate, scan, loading, progress,
   return (
     <section className="daily-market-panel">
       <div>
-        <div className="eyebrow">LOCAL 5MIN DATA</div>
+        <div className="eyebrow"><ScanLine size={16} /> 本地 5 分钟行情</div>
         <h2>当日涨停扫描</h2>
-        <p>选择固定日期，优先读取本地 5 分钟 Parquet 数据，统计全市场当日涨幅和涨停股；未分类涨停股会生成带完整一二三级目录的 GPT 询问。</p>
+        <p>按截止日期统计全市场涨幅和涨停股，优先读取本地 Parquet 数据。可为未分类涨停股生成含三级目录的 GPT 询问。</p>
       </div>
-      <div className="daily-market-controls">
-        <button onClick={onScan} disabled={loading}>{loading ? "扫描中..." : "读取当日涨幅"}</button>
-        <button onClick={onCopyPrompt} disabled={loading}><Copy size={15} /> 复制 GPT 询问</button>
-        <button onClick={onSaveQuestion} disabled={loading}><Download size={15} /> 生成询问文件</button>
-        <button onClick={onImportFile} disabled={loading}><Download size={15} /> 导入 JSON 文件</button>
-        <button className="primary" onClick={onImportJson}><ClipboardPaste size={15} /> 粘贴返回 JSON</button>
-        <button type="button" onClick={onCopyMarketResearch} disabled={loading || !marketResearchBatchCount}><Copy size={15} /> 全市场 GPT 核验（{marketResearchPendingCount} 待处理）</button>
-        <button type="button" className="primary" onClick={onImportMarketResearch} disabled={!marketResearchBatchCount}><ClipboardPaste size={15} /> 粘贴全市场核验 JSON</button>
-        <button type="button" className="secondary" onClick={onClearAnalysisCache} disabled={loading || analysisCacheClearing}><Trash2 size={15} /> {analysisCacheClearing ? "正在清除缓存…" : "清除分析缓存"}</button>
-        <button type="button" className="secondary" onClick={loadGreenLimitUpSelection} disabled={loading}><Search size={15} /> 绿盘涨停回调初筛</button>
+      <div className="scan-tools">
+        <div className="daily-market-controls">
+          <h3><BarChart3 size={17} /> 行情分析</h3>
+          <button className="primary" onClick={onScan} disabled={loading}><Play size={15} />{loading ? "扫描中..." : "读取当日涨幅"}</button>
+          <button type="button" className="secondary" onClick={loadGreenLimitUpSelection} disabled={loading}><Search size={15} /> 绿盘涨停回调初筛</button>
+          <button type="button" className="secondary" onClick={onClearAnalysisCache} disabled={loading || analysisCacheClearing}><Trash2 size={15} /> {analysisCacheClearing ? "正在清除缓存…" : "清除分析缓存"}</button>
+        </div>
+        <div className="daily-market-controls">
+          <h3><Tags size={17} /> 涨停股归类</h3>
+          <button onClick={onCopyPrompt} disabled={loading}><Copy size={15} /> 复制 GPT 询问</button>
+          <button onClick={onSaveQuestion} disabled={loading}><Download size={15} /> 生成询问文件</button>
+          <button onClick={onImportFile} disabled={loading}><Upload size={15} /> 导入 JSON 文件</button>
+          <button onClick={onImportJson}><ClipboardPaste size={15} /> 粘贴返回 JSON</button>
+        </div>
+        <div className="daily-market-controls">
+          <h3><ListChecks size={17} /> 全市场核验</h3>
+          <button type="button" onClick={onCopyMarketResearch} disabled={loading || !marketResearchBatchCount}><Copy size={15} /> 全市场 GPT 核验（{marketResearchPendingCount} 待处理）</button>
+          <button type="button" onClick={onImportMarketResearch} disabled={!marketResearchBatchCount}><ClipboardPaste size={15} /> 粘贴全市场核验 JSON</button>
+        </div>
       </div>
       {(loading || progress) && (progress?.startsWith("失败") ? <div className="daily-market-progress error" aria-live="polite">{progress}</div> : <TaskProgress className="daily-market-progress" label={progress || "正在准备扫描..."} value={loading ? progressValue : 100} />)}
       {scan && (
@@ -4510,8 +3768,7 @@ function StockStrengthRankingsModal({ result, loading, onRetry, onClose }) {
 
 // 统一日K显示函数：先展示可用的本地 20 日快照，再在后台补齐并核验更长窗口；
 // 所有入口共享相同的均线、量柱和当日指标口径。
-function DailyKlineModal({ stock, endDate: defaultEndDate, onClose }) {
-  const endDate = stock.ladderDate || defaultEndDate;
+function DailyKlineModal({ stock, endDate, onClose }) {
   const [payload, setPayload] = useState(null);
   const [error, setError] = useState("");
   const [hydration, setHydration] = useState(null);
@@ -5317,7 +4574,7 @@ function MainlineHistoryModal({ item, onClose }) {
     <div className="modal-backdrop" onMouseDown={onClose}>
       <div className="modal mainline-history-modal" role="dialog" aria-modal="true" aria-labelledby="mainline-history-title" onMouseDown={(event) => event.stopPropagation()}>
         <button className="modal-close" type="button" aria-label="关闭前两交易日行情" onClick={onClose}><X size={18} /></button>
-        <div className="modal-kicker">MAINLINE HISTORY</div>
+        <div className="modal-kicker">主线历史</div>
         <h2 id="mainline-history-title">{item.primary} · 前两交易日行情</h2>
         <p className="modal-sub">{item.secondary} / {item.tertiary} 的关联二级主线与三级方向表现。</p>
         <div className="mainline-history-modal-days">
@@ -5396,7 +4653,7 @@ function StockTable({ stocks, quotes, limitUpRecords, emptyMessage, onDelete, on
             <span className="quote-price-stack" title={quoteTitle}><span className="price">{formatPrice(quote.price)}</span><time dateTime={quote.tradeTime || undefined}>{quoteClock ? `截至 ${quoteClock}` : "时间未知"}</time></span>
             <span className="tag-list">{limitUpRecords?.[stock.code] && <i className="limit-up-badge"><Flame size={10} />近月 {limitUpRecords[stock.code].count} 次 · {limitUpRecords[stock.code].lastDate}</i>}{(stock.product_tags || []).map((tag) => <i key={tag}><Tag size={10} />{tag}</i>)}</span>
           </div>
-          <p>{stock.reason || "鏆傛棤闀挎湡褰掑睘鐞嗙敱"}</p>
+          <p>{stock.reason || "暂无长期归属理由"}</p>
           <button className="row-delete" title="删除股票" onClick={() => onDelete(stock.code)}><X size={15} /></button>
         </article>;
       })}
@@ -5411,7 +4668,7 @@ function SimpleModal({ title, subtitle, onClose, onSubmit }) {
     <div className="modal-backdrop" onMouseDown={onClose}>
       <div className="modal small" onMouseDown={(event) => event.stopPropagation()}>
         <button className="modal-close" onClick={onClose}><X size={18} /></button>
-        <div className="modal-kicker">taxonomy</div>
+        <div className="modal-kicker">产业分类</div>
         <h2>{title}</h2>
         <p className="modal-sub">{subtitle}</p>
         <label className="field">名称<input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder="输入名称" /></label>
@@ -5435,7 +4692,7 @@ function StockAffiliationsModal({ stock, onClose, onAdd }) {
     <div className="modal-backdrop" onMouseDown={onClose}>
       <div className="modal small stock-affiliations-modal" onMouseDown={(event) => event.stopPropagation()}>
         <button className="modal-close" onClick={onClose}><X size={18} /></button>
-        <div className="modal-kicker">all affiliations</div>
+        <div className="modal-kicker">产业归属</div>
         <h2>{stock.code} <StockName code={stock.code} name={stock.name} /></h2>
         <p className="modal-sub">该股票的全部长期产业归属；当前页面之外的一级、二级和三级方向也会在这里显示。</p>
         <div className="affiliation-list">
@@ -5463,7 +4720,7 @@ function PrimaryModal({ onClose, onSubmit }) {
     <div className="modal-backdrop" onMouseDown={onClose}>
       <div className="modal small" onMouseDown={(event) => event.stopPropagation()}>
         <button className="modal-close" onClick={onClose}><X size={18} /></button>
-        <div className="modal-kicker">primary line</div>
+        <div className="modal-kicker">一级主线</div>
         <h2>添加一级主线</h2>
         <p className="modal-sub">这里只创建一级主线。当前已进入产业书页时，会自动归入当前书页。</p>
         <label className="field">一级主线名称<input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder="例如 机器人" /></label>
@@ -5483,7 +4740,7 @@ function CollectionModal({ onClose, onSubmit }) {
     <div className="modal-backdrop" onMouseDown={onClose}>
       <div className="modal small" onMouseDown={(event) => event.stopPropagation()}>
         <button className="modal-close" onClick={onClose}><X size={18} /></button>
-        <div className="modal-kicker">industry book</div>
+        <div className="modal-kicker">产业书页</div>
         <h2>添加产业书页</h2>
         <p className="modal-sub">产业书页是一级主线之上的大目录。</p>
         <label className="field">书页名称<input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder="例如 信息科技产业链" /></label>
@@ -5503,7 +4760,7 @@ function RenameModal({ title, currentName, onClose, onSubmit, subtitle = "会同
     <div className="modal-backdrop" onMouseDown={onClose}>
       <div className="modal small" onMouseDown={(event) => event.stopPropagation()}>
         <button className="modal-close" onClick={onClose}><X size={18} /></button>
-        <div className="modal-kicker">rename</div>
+        <div className="modal-kicker">修改名称</div>
         <h2>{title}</h2>
         <p className="modal-sub">{subtitle}</p>
         <label className="field">新名称<input autoFocus value={name} onChange={(event) => setName(event.target.value)} /></label>
@@ -5522,7 +4779,7 @@ function MergeModal({ title, sourceName, options, onClose, onSubmit }) {
     <div className="modal-backdrop" onMouseDown={onClose}>
       <div className="modal small" onMouseDown={(event) => event.stopPropagation()}>
         <button className="modal-close" onClick={onClose}><X size={18} /></button>
-        <div className="modal-kicker">merge</div>
+        <div className="modal-kicker">合并分类</div>
         <h2>{title}</h2>
         <p className="modal-sub">将「{sourceName}」合并到目标方向，目录和股票归属会同步迁移并去重。</p>
         <label className="field">合并到<select autoFocus value={target} onChange={(event) => setTarget(event.target.value)}>{options.map((item) => <option key={item}>{item}</option>)}</select></label>
@@ -5594,7 +4851,7 @@ function SecondaryModal({ primary, onClose, onSubmit }) {
     <div className="modal-backdrop" onMouseDown={onClose}>
       <div className="modal small" onMouseDown={(event) => event.stopPropagation()}>
         <button className="modal-close" onClick={onClose}><X size={18} /></button>
-        <div className="modal-kicker">secondary line</div>
+        <div className="modal-kicker">二级主线</div>
         <h2>添加二级主线</h2>
         <p className="modal-sub">添加到「{primary.name}」下。三级主线可稍后单独添加。</p>
         <label className="field">二级主线名称<input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder="例如 电机" /></label>
@@ -5615,7 +4872,7 @@ function MovePrimaryModal({ primaryName, sourceCollection, collections, onClose,
     <div className="modal-backdrop" onMouseDown={onClose}>
       <div className="modal small" onMouseDown={(event) => event.stopPropagation()}>
         <button className="modal-close" onClick={onClose}><X size={18} /></button>
-        <div className="modal-kicker">move primary</div>
+        <div className="modal-kicker">调整书页</div>
         <h2>移动一级主线</h2>
         <p className="modal-sub">将「{primaryName}」从「{sourceCollection}」移至目标产业书页。一级主线下的二级、三级目录和股票归属不会改变。</p>
         <label className="field">目标产业书页<select value={target} onChange={(event) => setTarget(event.target.value)}>{options.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}</select></label>
@@ -5656,7 +4913,7 @@ function DailyStockClassifyModal({ stock, taxonomy, onClose, onSubmit, title = "
     <div className="modal-backdrop" onMouseDown={onClose}>
       <div className="modal classification-modal" onMouseDown={(event) => event.stopPropagation()}>
         <button className="modal-close" onClick={onClose}><X size={18} /></button>
-        <div className="modal-kicker">limit-up classify</div>
+        <div className="modal-kicker">涨停股归类</div>
         <h2>{title}</h2>
         <p className="modal-sub">{subtitle || `${stock.code}${stock.name ? ` · ${stock.name}` : ""}。选择其长期产业归属后，会从未分类涨停列表中移除。`}</p>
         <label className="field">一级主线<select value={primaryName} onChange={(event) => choosePrimary(event.target.value)}>{taxonomy.sectors.map((item) => <option key={item.name}>{item.name}</option>)}</select></label>
@@ -5707,7 +4964,7 @@ function IndustryCrawlModal({ target, onClose, onSubmit }) {
     <div className="modal-backdrop" onMouseDown={loading ? undefined : onClose}>
       <div className="modal industry-crawl-modal" onMouseDown={(event) => event.stopPropagation()}>
         <button className="modal-close" disabled={loading} onClick={onClose}><X size={18} /></button>
-        <div className="modal-kicker">THS INDUSTRY IMPORT</div>
+        <div className="modal-kicker">同花顺行业导入</div>
         <h2>抓取细分行业成分股</h2>
         <p className="modal-sub">
           输入同花顺细分行业名称，预览后统一追加到
@@ -5788,7 +5045,7 @@ function StockModal({ primary, secondary, selectedTertiary, onClose, onSubmit })
     <div className="modal-backdrop" onMouseDown={onClose}>
       <div className="modal small" onMouseDown={(event) => event.stopPropagation()}>
         <button className="modal-close" onClick={onClose}><X size={18} /></button>
-        <div className="modal-kicker">stock map</div>
+        <div className="modal-kicker">股票归类</div>
         <h2>批量添加股票归属</h2>
         <p className="modal-sub">{primary.name} / {secondary.name}。输入股票代码后将自动查询名称；已有股票会直接追加本次归属。</p>
         <label className="field">股票代码（可批量）<textarea autoFocus value={codes} onChange={(event) => setCodes(event.target.value)} placeholder="例如：601328 600036 601398&#10;支持空格、换行、逗号分隔" /></label>

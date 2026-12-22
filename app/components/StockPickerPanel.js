@@ -84,9 +84,9 @@ function PickerResults({ date, board, refresh, controls }) {
     }
   }
 
-  return <section style={{ display: "grid", gap: 12 }}>
+  return <section className="picker-panel">
     <h2>每日选股</h2>
-    <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+    <div className="picker-controls">
       {controls}
       <button type="button" onClick={refresh}>刷新</button>
       <button type="button" disabled={!result?.candidates.length || busy} onClick={runReview}>{busy ? "排雷中…" : "一键 AI 排雷"}</button>
