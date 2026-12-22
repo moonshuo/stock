@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseQuotes, parseHistory, parseAuctions } from "../lib/topic-quotes.js";
+import { parseQuotes, parseHistory, parseAuctions, parseTencentAuctions } from "../lib/topic-quotes.js";
 import { dailyBar } from "../lib/topic-bars.js";
 import { POST } from "../app/api/custom-topics/quotes/route.js";
 
@@ -45,6 +45,53 @@ test("opening auction uses a dated single-price point only, never the continuous
   };
   assert.deepEqual(parseAuctions(data, code), { [date]: 1344168 });
   assert.deepEqual(parseAuctions(data, "000573"), {});
+});
+test("Tencent auction accepts only the dated first 09:30 single-price amount for the requested symbol", () => {
+  const data = { code: 0, data: { sh603178: { data: [
+    { date: "20261222", data: ["0930 15.24 882 1344168.00", "0931 15.32 3091 4730179"] },
+    { date: "20261221", data: ["0931 15.00 100 150000", "0930 15.00 100 150000"] },
+    { date: "20261218", data: ["0930 15.00 100 160000"] },
+    { date: "20261217", data: ["0930 15.00 100 150000", "0930 15.00 100 150000"] },
+  ] } } };
+  assert.deepEqual(parseTencentAuctions(data, code), { [date]: 1344168 });
+  assert.deepEqual(parseTencentAuctions(data, "000573"), {});
+});
+test("auction retrieval falls back to Tencent when the primary source fails", async (t) => {
+  const cwd = process.cwd(), tmp = await mkdtemp(join(tmpdir(), "topic-auction-fallback-"));
+  try {
+    process.chdir(tmp);
+    const { auctions } = await import("../lib/topic-quotes.js?fallback-test");
+    t.mock.method(globalThis, "fetch", async (url) => {
+      if (url.includes("eastmoney")) throw Error("primary unavailable");
+      return Response.json({ code: 0, data: { sh603178: { data: [
+        { date: "20261222", data: ["0930 15.24 882 1344168.00"] },
+      ] } } });
+    });
+    const result = await auctions([code], [date], [date]);
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.result[code][date], 1344168);
+    assert.equal(JSON.parse(await readFile(join(tmp, "data/topic_quotes/auctions", code + ".json"), "utf8"))[date], 1344168);
+  } finally {
+    process.chdir(cwd);
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+test("successful requests rotate sources and a failed source tries the other", async (t) => {
+  const cwd = process.cwd(), tmp = await mkdtemp(join(tmpdir(), "topic-auction-rotation-"));
+  try {
+    process.chdir(tmp);
+    const { auctions } = await import("../lib/topic-quotes.js?rotation-test");
+    const calls = [];
+    t.mock.method(globalThis, "fetch", async (url) => {
+      const east = url.includes("eastmoney");
+      calls.push(east ? "east" : "tencent");
+      if (east) return Response.json({ data: { code, trends: [date + " 09:30,15.24,15.24,15.24,15.24,882,1344168,15.24"] } });
+      return Response.json({ code: 0, data: { sz000573: { data: [{ date: "20261222", data: ["0930 10 100 100000"] }] } } });
+    });
+    assert.equal((await auctions([code], [date], [date])).result[code][date], 1344168);
+    assert.equal((await auctions(["000573"], [date], [date])).result["000573"][date], 100000);
+    assert.deepEqual(calls, ["east", "tencent"]);
+  } finally { process.chdir(cwd); await rm(tmp, { recursive: true, force: true }); }
 });
 test("valid history never extends beyond the selected day or accepts the wrong security", () => {
   const data = {
