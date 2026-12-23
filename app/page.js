@@ -2613,7 +2613,7 @@ export default function Home() {
       if (automatic.leader) setLeaderResults((current) => ({ ...current, ...automatic.leader }));
       const automaticParams = new URLSearchParams(params);
       automaticParams.set("include_core_modules", "1");
-      void fetch(`/api/mainline?${automaticParams}`, { cache: "no-store" })
+      const coreTask = fetch(`/api/mainline?${automaticParams}`, { cache: "no-store" })
         .then(async (automaticResponse) => {
           const automaticPayload = await automaticResponse.json();
           if (!automaticResponse.ok) throw new Error(automaticPayload.error || "核心模块自动分析失败");
@@ -2622,14 +2622,15 @@ export default function Home() {
           const modules = automaticPayload.automatic_modules || {};
           if (modules.capacity) setCapacityCoreResults((current) => ({ ...current, ...modules.capacity }));
           if (modules.leader) setLeaderResults((current) => ({ ...current, ...modules.leader }));
-          if (modules.failures?.length) notify(`核心模块自动分析完成，但有 ${modules.failures.length} 个方向数据不足，可稍后重新读取。`);
+          if (modules.failures?.length) return (`核心模块自动分析完成，但有 ${modules.failures.length} 个方向数据不足，可稍后重新读取。`);
         })
         .catch((error) => {
-          if (!requestId || dailyScanRequestRef.current === requestId) notify(error.message);
+          return error.message;
         });
-      return payload;
+      return { ...payload, coreTask };
     } catch (error) {
-      setSystemMainline({ error: error.message });
+      if (!requestId || dailyScanRequestRef.current === requestId) setSystemMainline({ error: error.message });
+      throw error;
     } finally {
       setSystemMainlineLoading(false);
     }
@@ -2883,6 +2884,7 @@ export default function Home() {
       // forward-only series.  Do not re-request every date: that previously
       // re-ran overlapping 10-day windows and still discarded the early days.
       const finalMainline = await loadSystemMainline(payload.date, effectiveCycleStartDate, payload.snapshot_id || "", requestId);
+      if (!isCurrentRequest() || !finalMainline) return null;
       if (effectiveCycleStartDate && finalMainline && isCurrentRequest()) {
         const totals = {
           start_date: effectiveCycleStartDate,
@@ -2895,10 +2897,11 @@ export default function Home() {
       }
       setDailyScanProgress(`已完成 ${effectiveCycleStartDate ? `${effectiveCycleStartDate} 至 ` : ""}${payload.date} 的主线评分计算。`);
       setDailyScanProgressValue(98);
-      await historyTask;
+      setDailyScanProgress("主线评分已完成，正在核验容量中军和题材龙头…");
+      const [, coreError] = await Promise.all([historyTask, finalMainline.coreTask]);
       if (!isCurrentRequest()) return null;
-      setDailyScanProgress("全部二级方向自动分析完成：已生成主线、容量中军和题材龙头结果。");
-      setDailyScanProgressValue(100);
+      setDailyScanProgress(coreError ? "核心模块未全部完成：" + coreError : "全部二级方向自动分析完成：已生成主线、容量中军和题材龙头结果。");
+      setDailyScanProgressValue(coreError ? 98 : 100);
       const nextQuotes = {};
       for (const stock of payload.stocks || []) {
         nextQuotes[stock.code] = {

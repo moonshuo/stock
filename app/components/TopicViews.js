@@ -145,7 +145,7 @@ export function ViewBar({
   );
 }
 
-export function GroupBoard({
+export function GroupBoard({layer,
   root,
   tab,
   chooseTab,
@@ -218,7 +218,7 @@ export function GroupBoard({
     const active = n.id === selected.id,
       editing = active && edit;
     const target = drop?.id === n.id;
-    const stock = !!n.stock_code;
+    const stock = !!n.stock_code; const risk = layer(n);
     const isRoot = n === root;
     const canFocus = !stock && n.node_type !== "note";
     const klass = [
@@ -231,10 +231,10 @@ export function GroupBoard({
       <div
         className={klass}
         key={n.id}
-        data-id={n.id}
+        data-id={n.id} {...risk.handlers}
         style={{
-          background: n.style.background,
-          color: n.style.color,
+          position: "relative", background: n.style.background,
+          ...risk.style, color: n.style.color,
           fontStyle: n.style.italic ? "italic" : undefined,
         }}
         draggable={!isRoot && !editing}
@@ -299,6 +299,7 @@ export function GroupBoard({
             {stock && prefs.code && <small>{n.stock_code}</small>}
           </span>
         )}
+        {!editing && risk.badge}
         {stock && !editing && <NodeQuote node={n} market={market} />}
         {!card && <small className="tv-count">{counts.get(n.id)} 只</small>}
         {!!n.dynamic && <small>{n.day}</small>}

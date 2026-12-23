@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { validateTopics } from "../lib/topicTree";
+import { topicId, validateTopics } from "../lib/topicTree";
 
 const endpoint = "/api/custom-topics";
 const draftKey = "stock-library.topic-draft";
@@ -53,7 +53,7 @@ export default function useTopicStore() {
   function update(next) {
     setTopics(next);
     setStatus("待保存");
-    state.pending = { version: 1, topics: next, base: state.base, revision: crypto.randomUUID() };
+    state.pending = { version: 1, topics: next, base: state.base, revision: topicId() };
     cache();
     clearTimeout(state.timer);
     state.timer = setTimeout(flush, 400);

@@ -1,8 +1,17 @@
+export function topicId() {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 15) | 64;
+  b[8] = (b[8] & 63) | 128;
+  const hex = Array.from(b, x => x.toString(16).padStart(2, "0")).join("");
+  return [hex.slice(0,8), hex.slice(8,12), hex.slice(12,16), hex.slice(16,20), hex.slice(20)].join("-");
+}
+
 // Each root doubles as the topic. Array position and nesting encode order and parent.
 export function createNode(title, node_type = "text", stock_code = null) {
   const now = new Date().toISOString();
   return {
-    id: crypto.randomUUID(),
+    id: topicId(),
     title,
     node_type,
     stock_code,
@@ -100,7 +109,7 @@ export function duplicate(node) {
     ...createNode(node.title, node.node_type, node.stock_code),
     collapsed: node.collapsed,
     style: { ...node.style },
-    notes: node.notes.map((note) => ({ ...note, id: crypto.randomUUID() })),
+    notes: node.notes.map((note) => ({ ...note, id: topicId() })),
     children: node.children.map(duplicate),
     ...(node.memberSince && { memberSince: { ...node.memberSince } }),
     ...(node.dynamic && { dynamic: {

@@ -41,8 +41,8 @@ function tencentSymbol(code) {
 }
 
 function sinaSymbol(code) {
+  if (code.startsWith("92") || /^[48]/.test(code)) return `bj${code}`;
   if (code.startsWith("6") || code.startsWith("9")) return `sh${code}`;
-  if (code.startsWith("4") || code.startsWith("8") || code.startsWith("92")) return "";
   return `sz${code}`;
 }
 
@@ -315,9 +315,10 @@ if (!totalExtraRows) {
 let incompleteOutputs = 0;
 for (const target of incomplete) {
   const mergedByCode = new Map([...target.present, ...target.extra.map((row) => normalizeCode(row.code))].map((code) => [code, true]));
-  if (mergedByCode.size < MIN_COMPLETE_CODES) {
+  const confirmed = target.closingConfirmed ? mergedByCode.size : new Set(target.extra.map(row => normalizeCode(row.code))).size;
+  if (confirmed < MIN_COMPLETE_CODES) {
     incompleteOutputs += 1;
-    console.error(`${target.date.dashed}：仅获得 ${mergedByCode.size} 只，低于完整快照下限 ${MIN_COMPLETE_CODES}；拒绝写入残缺行情。`);
+    console.error(`${target.date.dashed}：仅获得 ${confirmed} 只收盘数据，低于完整快照下限 ${MIN_COMPLETE_CODES}；拒绝写入残缺行情。`);
     continue;
   }
   const originalRows = target.existing ? await parquetRows(target.filePath) : [];
@@ -327,5 +328,5 @@ for (const target of incomplete) {
 
 if (requestFailures || incompleteOutputs) {
   console.warn(`补全已写入可用数据，但仍有 ${requestFailures}/${neededCodes.size} 个请求失败；可稍后重跑继续补齐。${failureSamples.join("；")}`);
-  process.exitCode = 1;
+  if (incompleteOutputs) process.exitCode = 1;
 }

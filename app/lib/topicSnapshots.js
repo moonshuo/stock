@@ -134,7 +134,7 @@ function pack(node) {
     day &&
     (newSnapshot || syncResult || JSON.stringify(children) !== JSON.stringify(old?.children || []))
   ) {
-    const now = new Date().toISOString();
+    const now = syncResult?.synced_at || (newSnapshot ? node.updated_at : null) || new Date().toISOString();
     const base = newSnapshot ? null : old;
     const snap = { ...base, children, created_at: base?.created_at || now, updated_at: now };
     delete snap.archived_at;

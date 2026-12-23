@@ -1,0 +1,19 @@
+[Unit]
+Description=Scan CNINFO disclosures for saved topic stocks
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=stocksite
+Group=stocksite
+WorkingDirectory=/opt/stock-site/repo
+ExecStart=/usr/bin/python3 -B scripts/risk_scan.py
+TimeoutStartSec=45min
+UMask=0077
+Nice=12
+MemoryMax=480M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/opt/stock-site/repo/data/risk_cache

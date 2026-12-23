@@ -28,7 +28,8 @@ import {
   Scissors,
   ClipboardPaste,
 } from "lucide-react";
-import { createNode, validateTopics, locate, duplicate, move, stockSuggestions, layout } from "../lib/topicTree";
+import { useRiskLayer } from "./RiskLayer";
+import { topicId, createNode, validateTopics, locate, duplicate, move, stockSuggestions, layout } from "../lib/topicTree";
 import { topicShortcuts } from "../lib/topicShortcuts";
 import { liveLadders, refreshLadder, canvasTree, emptyLevel, project, serialize, enableDaily, dailyParent, startDay, addTemplate, category, associatedCodes, syncLadder, advance } from "../lib/topicSnapshots";
 import { DayBar, DayHistory, InitialDay, LadderStats } from "./TopicDays";
@@ -156,7 +157,7 @@ function InlineTitle({ node, stocks, finish, cancel, above, editing, startEditin
   );
 }
 
-function Board({
+function Board({layer,
   enterFocus,
   fold,
   setStockLeft,
@@ -291,13 +292,13 @@ function Board({
           const p = positions.get(n.id),
             color = colors[branch % colors.length],
             isRoot = n === root;
-          const first = branches.has(n);
+          const first = branches.has(n); const risk = layer(n);
           const editing = edit && n.id === selected.id;
           const canDrop = drag && !drag.subtree.has(n.id);
           return (
             <div
               key={n.id}
-              data-id={n.id}
+              data-id={n.id} {...risk.handlers}
               className={[
                 "tm-node",
                 editing ? "editing" : "",
@@ -311,7 +312,7 @@ function Board({
                 top: p?.y,
                 "--branch": color,
                 background: n.style.background || (first ? color + "16" : undefined),
-                color: n.style.color,
+                ...risk.style, color: n.style.color,
                 fontWeight: n.style.bold ? "bold" : undefined,
                 fontStyle: n.style.italic ? "italic" : undefined,
               }}
@@ -384,6 +385,7 @@ function Board({
                   {n.stock_code && <small>{n.stock_code}</small>}
                 </span>
               )}
+              {!editing && risk.badge}
               {!editing && n.stock_code && <NodeQuote node={n} market={market}/>}
               {canDrop && (
                 <span className="tm-child-zone" aria-hidden="true">
@@ -458,6 +460,7 @@ function Board({
 
 export default function TopicLibrary({ universe, stocks, onExit }) {
   const { topics, status, update, flush } = useTopicStore();
+  const {controls,layer} = useRiskLayer(topics);
   const [shortcuts] = useState(() => topicShortcuts(globalThis.navigator));
   const { labels } = shortcuts;
   const [current, setCurrent] = useState(() =>
@@ -951,6 +954,7 @@ export default function TopicLibrary({ universe, stocks, onExit }) {
         <i />
         <Network size={20} />
         <strong>自定义题材库</strong>
+        {controls}
         <button className="tm-status" title="立即保存" onClick={flush}>
           {status === "已保存" && <Check size={15} />}
           {status}
@@ -1040,11 +1044,11 @@ export default function TopicLibrary({ universe, stocks, onExit }) {
             {autoError && <small role="status">{autoError}</small>}
             {calendarError && <small role="alert">交易日历加载失败，暂不能切换日期 · {calendarError}</small>}
             {root && mode === "board" ? (
-              <GroupBoard key={root.id} root={viewTree} selected={draftNode || selected} stocks={stockList}
+              <GroupBoard layer={layer} key={root.id} root={viewTree} selected={draftNode || selected} stocks={stockList}
                 {...{tab, chooseTab, prefs, select, edit, stopEditing, finish, change, command, setMenu, openPanel,
                   market, setStockLeft, enterFocus, fold, addStock, InlineTitle}}/>
             ) : root ? (
-              <Board
+              <Board layer={layer}
                 key={viewRoot.id}
                 enterFocus={enterFocus}
                 fold={fold}
@@ -1151,7 +1155,7 @@ export default function TopicLibrary({ universe, stocks, onExit }) {
                             label="添加笔记"
                             icon={Plus}
                             onClick={() =>
-                              notes([{ id: crypto.randomUUID(), text: "", date: owner?.day || today() }, ...selected.notes])
+                              notes([{ id: topicId(), text: "", date: owner?.day || today() }, ...selected.notes])
                             }
                           />
                           {selected.notes.map((note) => {

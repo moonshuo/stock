@@ -1057,18 +1057,25 @@ async function loadDailyMarketUncached(dateValue, { localOnly = false, strictTra
       }
       if (!rows.length) {
         return {
-          error: `${normalizedDate.dashed} 没有可获取的历史行情，已确认为非交易日。`,
+          error: "历史数据源未返回有效记录，不能确认休市",
           status: 404,
           date: effectiveDate.dashed,
           requestedDate: normalizedDate.dashed,
           parquetPath: path.relative(DATA_ROOT, parquetPath),
-          source: "non-trading-day",
+          source: "unverified-empty",
           fallbackError: parquetError
         };
       }
     }
   }
 
+  if (strictTradingDay && effectiveDate.compact < todayCompact()) {
+    const closing = rows.filter(row => /[T\s](?:1[5-9]|2[0-3]):\d\d/.test(String(row.tradeTime)));
+    if (!hasFullMarketCoverage(closing)) {
+      return {status:409, source:"unverified-close", error:"收盘行情覆盖不足，请补齐历史行情后重试", date:effectiveDate.dashed};
+    }
+    rows = closing;
+  }
   const historicalCorrections = await readHistoricalQuoteCorrections(effectiveDate.dashed);
   if (historicalCorrections.size) {
     source = `${source}-reconciled`;
