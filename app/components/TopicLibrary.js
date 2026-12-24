@@ -66,7 +66,7 @@ function Button({ icon: Icon, label, short, shortcuts, showKeys, ...props }) {
   );
 }
 
-function InlineTitle({ node, stocks, finish, cancel, above, editing, startEditing }) {
+function InlineTitle({ node, stocks, finish, cancel, above, editing, startEditing, caret }) {
   // Keep the same native input through the first IME composition and the edit transition.
   const [draft, setDraft] = useState(null);
   const value = editing ? draft ?? node.title : "";
@@ -88,7 +88,10 @@ function InlineTitle({ node, stocks, finish, cancel, above, editing, startEditin
     }
     if (!editing || draft === null) {
       ref.current.focus({ preventScroll: true });
-      if (editing) ref.current.select();
+      if (editing) {
+        if (caret == null) ref.current.select();
+        else ref.current.setSelectionRange(caret, caret);
+      }
     }
   }, [editing]);
   useLayoutEffect(() => {
@@ -176,6 +179,7 @@ function Board({layer,
   setMenu,
   openPanel,
 }) {
+  const editCaret = useRef(null);
   const canvas = useRef(),
     pan = useRef();
   const [view, setView] = useState({ x: 0, y: 0, z: 1 }),
@@ -190,6 +194,7 @@ function Board({layer,
     return () => observer.disconnect();
   }, []);
   // Render the current tree, then measure actual text, notes and stock labels before paint.
+  useLayoutEffect(() => { editCaret.current = null; }, [edit]);
   const visible = useMemo(() => layout(root, () => ({ w: 100, h: 48 })).nodes, [root]);
   useLayoutEffect(() => {
     const elements = new Map(
@@ -363,7 +368,17 @@ function Board({layer,
               }}
               onDoubleClick={e => {
                 if (e.target.closest("button")) return;
-                if (n.node_type === "text") enterFocus(n);
+                if (e.target.matches(".tm-title")) {
+                  e.preventDefault();
+                  // Hit-test before the title is replaced by the single-line editor.
+                  const pos = document.caretPositionFromPoint?.(e.clientX, e.clientY);
+                  const range = !pos && document.caretRangeFromPoint?.(e.clientX, e.clientY);
+                  const text = pos?.offsetNode ?? range?.startContainer;
+                  editCaret.current = text === e.target.firstChild
+                    ? pos?.offset ?? range.startOffset
+                    : n.title.length;
+                  command("edit", n);
+                } else if (n.node_type === "text") enterFocus(n);
                 else command("edit", n);
               }}
               onContextMenu={(e) => {
@@ -377,13 +392,13 @@ function Board({layer,
               }}
             >
               {n.id === selected.id && (
-                <InlineTitle editing={editing} startEditing={() => command("edit", n)}
+                <InlineTitle caret={editCaret.current} editing={editing} startEditing={() => command("edit", n)}
                   node={n} stocks={stocks} finish={finish} cancel={stopEditing}
                   above={view.y + (p?.y || 0) * view.z > size.h / 2} />
               )}
               {!editing && (
                 <span>
-                  {n.node_type === "note" && <FileText size={14} />} {n.title}
+                  {n.node_type === "note" && <FileText size={14} />} <span className="tm-title">{n.title}</span>
                   {n.stock_code && <small>{n.stock_code}</small>}
                 </span>
               )}
@@ -1144,7 +1159,7 @@ export default function TopicLibrary({ universe, stocks, onExit }) {
                         </div>
                       ))}
                     </dl>
-                    <p>按 {labels.child[0]} 新增子节点，按 {labels.sibling[0]} 新增同级节点。选中后直接打字替换名称，双击分类进入专注模式，点编辑节点可修改原名称，按 {labels.sibling[0]} 或点击空白处保存。</p>
+                    <p>按 {labels.child[0]} 新增子节点，按 {labels.sibling[0]} 新增同级节点。选中后直接打字替换名称，双击文字在点击处编辑，双击分类留白进入专注模式，按 {labels.sibling[0]} 或点击空白处保存。</p>
                     <p>完整股票名或六位代码会自动关联。用 ↑ ↓ 选择候选，按 Shift + {labels.sibling[0]} 保留普通文本。</p>
                     <p>选中节点，点击「设为动态节点」选择初始交易日。用日历切换快照，普通分支不随日期改变。涨停梯队按分类板数统计，改名不会改变分类的板数。</p>
                     <p>关联股票后，本题材长期记住它。打开题材时，最近交易日的梯队每分钟自动更新。断板后自动移出，再次涨停时重新上榜。手动调整和已归档快照保留。</p>

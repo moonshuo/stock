@@ -1,0 +1,77 @@
+.screen {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  overflow: auto;
+  padding: 20px;
+  background: radial-gradient(ellipse at top, var(--accent-soft), var(--paper));
+}
+
+.card {
+  box-sizing: border-box;
+  margin: auto;
+  width: min(100%, 400px);
+  padding: clamp(22px, 6vw, 36px);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--white);
+  box-shadow: var(--shadow-float);
+  text-align: center;
+  color: var(--ink);
+}
+
+.card h1 {
+  margin: 0 0 12px;
+  font-size: clamp(23px, 6vw, 30px);
+  letter-spacing: .1em;
+}
+
+.card label {
+  color: var(--secondary);
+  font-size: 14px;
+}
+
+.card input, .card button {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: 48px;
+  border-radius: 10px;
+  text-align: center;
+}
+
+.card input {
+  margin-top: 24px;
+  border: 1px solid var(--accent-border);
+  font-size: 19px;
+  letter-spacing: .1em;
+  color: inherit;
+}
+
+.card input:focus {
+  outline: 3px solid var(--focus-ring);
+  border-color: var(--accent);
+}
+
+.hint {
+  min-height: 36px;
+  padding-top: 6px;
+  font-size: 13px;
+  color: #aa392b;
+}
+
+.card button {
+  border: 0;
+  background: var(--accent);
+  color: white;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.card button:disabled {
+  background: var(--accent-soft);
+  color: var(--muted);
+  cursor: default;
+}
