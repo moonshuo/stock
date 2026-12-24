@@ -1,4 +1,5 @@
 "use client";
+import TopicNotebook from "./TopicNotebook";
 import { useState, useRef, useEffect, useLayoutEffect, useMemo } from "react";
 import {
   CalendarDays,
@@ -29,7 +30,7 @@ import {
   ClipboardPaste,
 } from "lucide-react";
 import { useRiskLayer } from "./RiskLayer";
-import { topicId, createNode, validateTopics, locate, duplicate, move, stockSuggestions, layout } from "../lib/topicTree";
+import { createNode, validateTopics, locate, duplicate, move, stockSuggestions, layout } from "../lib/topicTree";
 import { topicShortcuts } from "../lib/topicShortcuts";
 import { liveLadders, refreshLadder, canvasTree, emptyLevel, project, serialize, enableDaily, dailyParent, startDay, addTemplate, category, associatedCodes, syncLadder, advance } from "../lib/topicSnapshots";
 import { DayBar, DayHistory, InitialDay, LadderStats } from "./TopicDays";
@@ -841,6 +842,7 @@ export default function TopicLibrary({ universe, stocks, onExit }) {
   }
   useEffect(() => {
     function keydown(e) {
+      if (panel === "notes") return;
       const key = shortcuts.resolve(e);
       if (!key) return;
       if (edit) {
@@ -1071,7 +1073,7 @@ export default function TopicLibrary({ universe, stocks, onExit }) {
               <footer className="tm-line">
                 <StickyNote size={16} />
                 <strong>{selected.title}</strong>
-                <button onClick={() => openPanel("notes")}>节点笔记 · {selected.notes.length}</button>
+                <button onClick={() => openPanel("notes")}>复盘笔记 · {selected.notes.length}</button>
                 {ladder && <button className={showStats ? "chosen" : ""} onClick={() => {
                   openPanel(null);
                   setShowStats(!showStats);
@@ -1095,7 +1097,14 @@ export default function TopicLibrary({ universe, stocks, onExit }) {
                 {buttons(actions.slice(0, -1), true)}
               </div>
             )}
-            {panel && (
+            {panel === "notes" && selected && (
+              <TopicNotebook key={selected.id + (owner?.day || "")} node={selected} day={owner?.day || today()}
+                topics={topics.filter(t => t.id !== root.id)} root={root} status={status} save={notes}
+                link={value => change((tree, n) => { n.noteTopicId = value; })}
+                close={() => { flush(); openPanel(null); }}
+                copy={note => { insert(createNode(note.date + "\n" + note.text, "note")); openPanel(null); }} />
+            )}
+            {panel && panel !== "notes" && (
               <aside className={panel === "stock" ? `tm-drawer tm-stock-drawer ${stockLeft ? "left" : ""}` : "tm-drawer"}>
                 <div className="tm-line">
                   <strong>
@@ -1146,53 +1155,6 @@ export default function TopicLibrary({ universe, stocks, onExit }) {
                           {!stock?.classifications?.length && <p>暂无产业分类</p>}
                           <p>{stock?.reason}</p>
                           <Button label="笔记" icon={StickyNote} onClick={() => openPanel("notes")} />
-                        </>
-                      )}
-                      {panel === "notes" && (
-                        <>
-                          <Button
-                            className="blue"
-                            label="添加笔记"
-                            icon={Plus}
-                            onClick={() =>
-                              notes([{ id: topicId(), text: "", date: owner?.day || today() }, ...selected.notes])
-                            }
-                          />
-                          {selected.notes.map((note) => {
-                            const patch = (data) =>
-                              notes(selected.notes.map((x) => (x === note ? { ...x, ...data } : x)));
-                            return (
-                              <article key={note.id}>
-                                <div className="tm-line">
-                                  <input
-                                    type="date"
-                                    value={note.date}
-                                    onChange={(e) => e.target.value && patch({ date: e.target.value })}
-                                  />
-                                  <Button
-                                    short
-                                    label="删除笔记"
-                                    icon={Trash2}
-                                    onClick={() => notes(selected.notes.filter((x) => x !== note))}
-                                  />
-                                </div>
-                                <textarea
-                                  placeholder="写下复盘记录…"
-                                  value={note.text}
-                                  onChange={(e) => patch({ text: e.target.value })}
-                                />
-                                <button
-                                  disabled={!note.text.trim()}
-                                  onClick={() => {
-                                    insert(createNode(note.date + "\n" + note.text, "note"));
-                                    openPanel(null);
-                                  }}
-                                >
-                                  复制为笔记子节点
-                                </button>
-                              </article>
-                            );
-                          })}
                         </>
                       )}
                       {panel === "style" && (
