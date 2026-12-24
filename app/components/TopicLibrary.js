@@ -1,4 +1,5 @@
 "use client";
+import { addTopics, collectNotes, resolveSource } from "../lib/topicNotes";
 import TopicNotebook from "./TopicNotebook";
 import { useState, useRef, useEffect, useLayoutEffect, useMemo } from "react";
 import {
@@ -400,16 +401,16 @@ function Board({layer,
                   openPanel(null);
                 }}><CalendarDays size={16}/></button>
               )}
-              {!!n.notes.length && (
+              {(!!n.notes.length || n.linkedCount != null) && (
                 <button
-                  title="查看笔记"
+                  title={"查看笔记 · " + n.title}
                   onClick={(e) => {
                     e.stopPropagation();
                     select(n.id);
                     openPanel("notes");
                   }}
                 >
-                  <StickyNote size={16} />
+                  <StickyNote size={16} />{n.linkedCount != null && (n.notes.length + n.linkedCount)}
                 </button>
               )}
               {!!n.children.length && (
@@ -542,7 +543,7 @@ export default function TopicLibrary({ universe, stocks, onExit }) {
   // The calendar refresh is also the one-minute market heartbeat. Fetch once
   // for all live ladders in this topic, without changing selection or undo.
   useEffect(() => {
-    if (!calendar || !root || busy || edit || panel === "notes") return;
+    if (!calendar || !root || busy || edit || (panel === "notes" || panel === "pick")) return;
     if (lastRefresh.current?.stored === stored && lastRefresh.current.calendar === calendar) return;
     const ids = liveLadders(root, calendar.latest);
     setAutoError("");
@@ -589,8 +590,15 @@ export default function TopicLibrary({ universe, stocks, onExit }) {
     const visible = { ...folds };
     for (const n of trail.slice(0, -1)) visible[n.id] = false;
     if (draftNode) visible[selected.id] = false;
-    return withFolds(displayedRoot, visible);
-  }, [displayedRoot, folds, trail, draftNode, selected]);
+    const tree = withFolds(displayedRoot, visible);
+    const sources = topics.filter(t => t.id !== tree.id);
+    for (const child of tree.children) {
+      if (child.stock_code) continue;
+      const source = resolveSource(child, sources);
+      if (source) child.linkedCount = collectNotes(source, child.day || tree.day || today()).length;
+    }
+    return tree;
+  }, [displayedRoot, folds, trail, draftNode, selected, topics]);
   const viewRoot = (focused && locate(viewTree, local.focus)?.node) || viewTree;
   const market = useTopicQuotes(viewTree, calendar);
   const quoteDay = market.byId.get(selected?.id);
@@ -842,7 +850,7 @@ export default function TopicLibrary({ universe, stocks, onExit }) {
   }
   useEffect(() => {
     function keydown(e) {
-      if (panel === "notes") return;
+      if ((panel === "notes" || panel === "pick")) return;
       const key = shortcuts.resolve(e);
       if (!key) return;
       if (edit) {
@@ -1037,6 +1045,10 @@ export default function TopicLibrary({ universe, stocks, onExit }) {
               {hidden && (
                 <Button label="展开题材库" icon={PanelLeftOpen} short onClick={() => setHidden(false)} />
               )}
+              {root && root.dynamic?.template !== "ladder" && (
+                <Button label="从题材库选取" icon={Plus} disabled={busy || !!edit || !!(root.dynamic && !root.day)}
+                  onClick={() => openPanel("pick")} />
+              )}
               {buttons(actions.slice(0, 5))}
               <i />
               {buttons(actions.slice(5, 8))}
@@ -1073,7 +1085,7 @@ export default function TopicLibrary({ universe, stocks, onExit }) {
               <footer className="tm-line">
                 <StickyNote size={16} />
                 <strong>{selected.title}</strong>
-                <button onClick={() => openPanel("notes")}>复盘笔记 · {selected.notes.length}</button>
+                <button onClick={() => openPanel("notes")}>复盘笔记 · {selected.notes.length + (viewTree.children.find(n => n.id === selected.id)?.linkedCount || 0)}</button>
                 {ladder && <button className={showStats ? "chosen" : ""} onClick={() => {
                   openPanel(null);
                   setShowStats(!showStats);
@@ -1104,7 +1116,15 @@ export default function TopicLibrary({ universe, stocks, onExit }) {
                 close={() => { flush(); openPanel(null); }}
                 copy={note => { insert(createNode(note.date + "\n" + note.text, "note")); openPanel(null); }} />
             )}
-            {panel && panel !== "notes" && (
+            {panel === "pick" && root && <TopicPicker root={root} sources={topics.filter(t => t.id !== root.id)}
+              close={() => openPanel(null)} apply={ids => {
+                const tree = project(stored, dates, calendar?.latest);
+                const added = addTopics(tree, topics.filter(t => t.id !== root.id), ids);
+                if (!added.length) return;
+                change((_, node) => { node.children = tree.children; }, added[0].id, root.id);
+                openPanel(null);
+              }}/>}
+            {panel && panel !== "notes" && panel !== "pick" && (
               <aside className={panel === "stock" ? `tm-drawer tm-stock-drawer ${stockLeft ? "left" : ""}` : "tm-drawer"}>
                 <div className="tm-line">
                   <strong>
@@ -1199,4 +1219,36 @@ export default function TopicLibrary({ universe, stocks, onExit }) {
       )}
     </main>
   );
+}
+
+function TopicPicker({ root, sources, close, apply }) {
+  const dialog = useRef(null);
+  const [query, search] = useState("");
+  const [ids, choose] = useState([]);
+  useEffect(() => {
+    const el = dialog.current;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  const rows = sources.filter(t => t.title.toLowerCase().includes(query.trim().toLowerCase()));
+  return <dialog ref={dialog} className="tn-picker" aria-label="从题材库选取" onCancel={close}>
+    <div className="tn-head"><strong>从题材库选取</strong><button aria-label="关闭" onClick={close}><X size={18}/></button></div>
+    <p>添加到 {root.title}　{root.day}</p>
+    <input type="search" aria-label="搜索题材" placeholder="搜索题材，可多选" value={query} onChange={e => search(e.target.value)}/>
+    <section>
+      {!rows.length && <p>没有可选题材</p>}
+      {rows.map(t => {
+        const existing = root.children.find(n => !n.stock_code && resolveSource(n, sources)?.id === t.id);
+        const bound = existing?.noteTopicId === t.id;
+        const count = collectNotes(t, root.day || today()).length;
+        return <label key={t.id}>
+          <input type="checkbox" checked={bound || ids.includes(t.id)} disabled={bound}
+            onChange={e => choose(e.target.checked ? [...ids,t.id] : ids.filter(id => id !== t.id))}/>
+          <strong>{t.title}</strong>
+          <small>{bound ? "已关联" : existing ? "关联已有节点" : ""}　{count} 篇笔记</small>
+        </label>;
+      })}
+    </section>
+    <button className="blue" disabled={!ids.length} onClick={() => apply(ids)}>确认选取（{ids.length}）</button>
+  </dialog>;
 }

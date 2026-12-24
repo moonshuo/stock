@@ -303,7 +303,7 @@ export function GroupBoard({layer,
         {stock && !editing && <NodeQuote node={n} market={market} />}
         {!card && <small className="tv-count">{counts.get(n.id)} 只</small>}
         {!!n.dynamic && <small>{n.day}</small>}
-        {(!card || !!n.notes.length) && (
+        {(!card || !!n.notes.length || n.linkedCount != null) && (
           <button
             className="tv-note"
             title="查看笔记"
@@ -314,7 +314,7 @@ export function GroupBoard({layer,
             }}
           >
             <StickyNote size={15} />
-            {n.notes.length || null}
+            {n.notes.length + (n.linkedCount || 0) || null}
           </button>
         )}
         {!card && (

@@ -52,3 +52,23 @@
   .tm .tn-list button { width: 150px; padding: 6px; }
   .tn-page { flex: 1; min-height: 300px; }
 }
+
+.tm .tn-picker {
+  margin: auto;
+  padding: 20px;
+  width: min(480px, 92vw);
+  max-height: 88dvh;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  color: inherit;
+  box-shadow: 0 20px 70px #14264838;
+}
+.tm .tn-picker::backdrop { background: #14264855; }
+.tm .tn-picker .tn-head { padding: 0 0 12px; justify-content: space-between; }
+.tm .tn-picker p { margin: 12px 0; color: #657493; }
+.tm .tn-picker input[type=search], .tm .tn-picker > button { width: 100%; }
+.tm .tn-picker section { max-height: 45dvh; overflow: auto; margin: 12px 0; }
+.tm .tn-picker label { display: flex; align-items: center; gap: 10px; padding: 12px 8px; cursor: pointer; border-radius: 8px; }
+.tm .tn-picker label:hover, .tm .tn-picker label:has(:checked) { background: #eef3ff; }
+.tm .tn-picker input[type=checkbox] { width: 17px; height: 17px; accent-color: #3655c5; }
+.tm .tn-picker small { margin-left: auto; color: #536483; }
