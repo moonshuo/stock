@@ -231,7 +231,7 @@ export function GroupBoard({layer,
       <div
         className={klass}
         key={n.id}
-        data-id={n.id} {...risk.handlers}
+        data-id={n.id}
         style={{
           position: "relative", background: n.style.background,
           ...risk.style, color: n.style.color,

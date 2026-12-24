@@ -300,7 +300,7 @@ function Board({layer,
           return (
             <div
               key={n.id}
-              data-id={n.id} {...risk.handlers}
+              data-id={n.id}
               className={[
                 "tm-node",
                 editing ? "editing" : "",

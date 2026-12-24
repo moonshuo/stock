@@ -13,7 +13,7 @@ export function useRiskLayer(topics) {
   const [data,setData] = useState({});
   const [popup,setPopup] = useState(null);
   const [message,setMessage] = useState("");
-  const timer=useRef();
+  const details=useRef(null);
   const codes=new Set();
   function visit(n) {
     if (/^\d{6}$/.test(n.stock_code)) codes.add(n.stock_code);
@@ -24,8 +24,23 @@ export function useRiskLayer(topics) {
   const key=[...codes].sort().join(",");
   useEffect(()=>{
     try {setEnabled(localStorage.getItem("topic.risk") !== "off");} catch {}
-    return ()=>clearTimeout(timer.current);
   },[]);
+  useEffect(()=>{
+    if (!popup) return;
+    function dismiss(event) {
+      if (details.current?.contains(event.target) || event.target.closest?.(".topic-risk-icon")) return;
+      setPopup(null);
+    }
+    function escape(event) {
+      if (event.key === "Escape") setPopup(null);
+    }
+    document.addEventListener("pointerdown", dismiss, true);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss, true);
+      document.removeEventListener("keydown", escape);
+    };
+  },[popup]);
   useEffect(()=>{
     if(!enabled || !key) return;
     let live=true;
@@ -51,19 +66,18 @@ export function useRiskLayer(topics) {
     } catch {setMessage("刷新失败");}
     setTimeout(()=>setMessage(""),8000);
   }
-  const hide=()=>{clearTimeout(timer.current); timer.current=setTimeout(()=>setPopup(null),350);};
   function layer(n) {
     const row=data[n.stock_code];
     const level=row?.level ?? -1;
     if(!enabled || !n.stock_code || level===0) return {};
     const [label,background,borderColor]=palette[level];
     const show=e=>{
-      clearTimeout(timer.current);
+      if (popup?.id === n.id) return setPopup(null);
       const r=e.currentTarget.getBoundingClientRect();
-      setPopup({code:n.stock_code,title:n.title,x:Math.max(8,Math.min(innerWidth-346,r.left)),y:Math.max(8,Math.min(innerHeight-330,r.bottom+4))});
+      setPopup({id:n.id,code:n.stock_code,title:n.title,x:Math.max(8,Math.min(innerWidth-346,r.left)),y:Math.max(8,Math.min(innerHeight-330,r.bottom+4))});
     };
-    return {style:{background,borderColor},handlers:{onMouseEnter:show,onMouseLeave:hide},
-      badge:<button type="button" aria-label={label+"，查看公告"} className="topic-risk-icon"
+    return {style:{background,borderColor},
+      badge:<button type="button" aria-label={label+"，查看公告"} aria-expanded={popup?.id === n.id} className="topic-risk-icon"
         style={{position:"absolute",right:-6,top:-6,width:17,height:17,padding:0,display:"grid",placeItems:"center",
           background,border:"1px solid "+borderColor,borderRadius:20,color:"#3f4146",fontSize:12,lineHeight:1,zIndex:3}}
         onPointerDown={e=>e.stopPropagation()} onDoubleClick={e=>e.stopPropagation()}
@@ -76,7 +90,7 @@ export function useRiskLayer(topics) {
     <button onClick={refresh} title="巨潮资讯 · 首次回溯三年，之后每日更新">刷新风险</button>
     {message && <small role="status">{message}</small>}
     {enabled && popup && label && createPortal(<aside role="dialog" aria-label="风险详情"
-      onMouseEnter={()=>clearTimeout(timer.current)} onMouseLeave={hide}
+      ref={details}
       style={{position:"fixed",left:popup.x,top:popup.y,zIndex:100000,width:"min(330px,94vw)",boxSizing:"border-box",maxHeight:"min(315px,90vh)",overflow:"auto",background:"white",color:"#17243b",padding:16,borderRadius:12,border:"1px solid #dce2ef",boxShadow:"0 6px 24px #132e5a25",fontSize:14,lineHeight:1.65}}>
       <button style={{float:"right"}} aria-label="关闭" onClick={()=>setPopup(null)}>×</button>
       <b>{row?.name||popup.title} {popup.code} · {label}</b>
