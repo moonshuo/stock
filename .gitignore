@@ -60,3 +60,6 @@ Thumbs.db
 
 # Personal mind maps
 data/custom_topics*.json*
+
+# Runtime market archives
+/data/topic_quotes/market-open/

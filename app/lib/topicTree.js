@@ -200,3 +200,21 @@ export function layout(root, measure) {
   place(tree, 0, 0, null);
   return { nodes, edges, width, height: tree.span };
 }
+
+export function stockPool(root) {
+  const stocks = new Map(), groups = [];
+  function visit(node, path, writable) {
+    if (node.stock_code) {
+      const row = stocks.get(node.stock_code) || { node, paths: [] };
+      row.paths.push(path.join(" / "));
+      stocks.set(node.stock_code, row);
+    }
+    const next = [...path, node.title];
+    const editable = writable && !node.stock_code && node.node_type !== "note" &&
+      (!node.dynamic || (node.day && node.dynamic.template !== "ladder"));
+    if (editable) groups.push({ node, path: next.join(" / ") });
+    node.children.forEach(child => visit(child, next, editable));
+  }
+  visit(root, [], true);
+  return { stocks, groups };
+}

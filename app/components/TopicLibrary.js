@@ -31,7 +31,7 @@ import {
   ClipboardPaste,
 } from "lucide-react";
 import { useRiskLayer } from "./RiskLayer";
-import { createNode, validateTopics, locate, duplicate, move, stockSuggestions, layout } from "../lib/topicTree";
+import { stockPool, createNode, validateTopics, locate, duplicate, move, stockSuggestions, layout } from "../lib/topicTree";
 import { topicShortcuts } from "../lib/topicShortcuts";
 import { liveLadders, refreshLadder, canvasTree, emptyLevel, project, serialize, enableDaily, dailyParent, startDay, addTemplate, category, associatedCodes, syncLadder, advance } from "../lib/topicSnapshots";
 import { DayBar, DayHistory, InitialDay, LadderStats } from "./TopicDays";
@@ -269,6 +269,7 @@ function Board({layer,
   function zone(e, n) {
     const r = e.currentTarget.getBoundingClientRect(),
       t = (e.clientY - r.top) / r.height;
+    if (drag?.siblings.has(n.id) && e.clientX < r.right) return t < 0.5 ? "before" : "after";
     return n === root || e.clientX >= r.right ? "inside" : t < 0.25 ? "before" : t > 0.75 ? "after" : "inside";
   }
   return (
@@ -289,7 +290,7 @@ function Board({layer,
       }}
       onLostPointerCapture={() => (pan.current = null)}
     >
-      <div className="tm-world" style={{ transform: `translate(${view.x}px,${view.y}px) scale(${view.z})` }}>
+      <div className="tm-world" style={{ width: graph.width, height: graph.height, transform: `translate(${view.x}px,${view.y}px) scale(${view.z})` }}>
         <svg width={graph.width} height={graph.height}>
           {graph.edges.map((edge) => (
             <path key={edge.id} d={edge.d} stroke={colors[edge.branch % colors.length]} />
@@ -331,7 +332,7 @@ function Board({layer,
                   node.children.forEach(collect);
                 }
                 collect(n);
-                setDrag({ id: n.id, subtree });
+                setDrag({ id: n.id, subtree, siblings: new Set(locate(root, n.id)?.parent?.children.map(c => c.id)) });
                 e.dataTransfer.setData("text/plain", n.title);
                 e.dataTransfer.effectAllowed = "move";
                 openPanel(null);
@@ -406,7 +407,7 @@ function Board({layer,
               {!editing && n.stock_code && <NodeQuote node={n} market={market}/>}
               {canDrop && (
                 <span className="tm-child-zone" aria-hidden="true">
-                  {drop?.id === n.id && drop.zone === "inside" && <span>设为子节点</span>}
+                  {drop?.id === n.id && <span>{{inside:"设为子节点", before:"移到上方", after:"移到下方"}[drop.zone]}</span>}
                 </span>
               )}
               {n.dynamic && (
@@ -558,7 +559,7 @@ export default function TopicLibrary({ universe, stocks, onExit }) {
   // The calendar refresh is also the one-minute market heartbeat. Fetch once
   // for all live ladders in this topic, without changing selection or undo.
   useEffect(() => {
-    if (!calendar || !root || busy || edit || (panel === "notes" || panel === "pick")) return;
+    if (!calendar || !root || busy || edit || (panel === "notes" || panel === "pick" || panel === "pool")) return;
     if (lastRefresh.current?.stored === stored && lastRefresh.current.calendar === calendar) return;
     const ids = liveLadders(root, calendar.latest);
     setAutoError("");
@@ -865,7 +866,7 @@ export default function TopicLibrary({ universe, stocks, onExit }) {
   }
   useEffect(() => {
     function keydown(e) {
-      if ((panel === "notes" || panel === "pick")) return;
+      if ((panel === "notes" || panel === "pick" || panel === "pool")) return;
       const key = shortcuts.resolve(e);
       if (!key) return;
       if (edit) {
@@ -1064,6 +1065,14 @@ export default function TopicLibrary({ universe, stocks, onExit }) {
                 <Button label="从题材库选取" icon={Plus} disabled={busy || !!edit || !!(root.dynamic && !root.day)}
                   onClick={() => openPanel("pick")} />
               )}
+              {root && <Button label="股票池" icon={Plus} disabled={busy || !!edit} onClick={() => openPanel("pool")} />}
+              {parent && [-1,1].map(step => {
+                const sibling = parent.children[parent.children.indexOf(selected) + step];
+                return <button key={step} disabled={busy || !!edit || !sibling}
+                  onClick={() => change(tree => move(tree, selected.id, sibling.id, step < 0 ? "before" : "after"))}>
+                  {step < 0 ? "↑ 上移" : "↓ 下移"}
+                </button>;
+              })}
               {buttons(actions.slice(0, 5))}
               <i />
               {buttons(actions.slice(5, 8))}
@@ -1131,6 +1140,14 @@ export default function TopicLibrary({ universe, stocks, onExit }) {
                 close={() => { flush(); openPanel(null); }}
                 copy={note => { insert(createNode(note.date + "\n" + note.text, "note")); openPanel(null); }} />
             )}
+            {panel === "pool" && root && <StockPool root={root} stocks={stockList} initial={selected.stock_code ? parent?.id : selected.id}
+              close={() => openPanel(null)} add={(id, stock) => {
+                const child = createNode(stock.name, "stock", stock.code);
+                change((_, dest) => {
+                  if (dest.children.some(c => c.stock_code === stock.code)) return false;
+                  dest.children.push(child);
+                }, child.id, id);
+              }}/>}
             {panel === "pick" && root && <TopicPicker root={root} sources={topics.filter(t => t.id !== root.id)}
               close={() => openPanel(null)} apply={ids => {
                 const tree = project(stored, dates, calendar?.latest);
@@ -1139,7 +1156,7 @@ export default function TopicLibrary({ universe, stocks, onExit }) {
                 change((_, node) => { node.children = tree.children; }, added[0].id, root.id);
                 openPanel(null);
               }}/>}
-            {panel && panel !== "notes" && panel !== "pick" && (
+            {panel && panel !== "notes" && panel !== "pick" && panel !== "pool" && (
               <aside className={panel === "stock" ? `tm-drawer tm-stock-drawer ${stockLeft ? "left" : ""}` : "tm-drawer"}>
                 <div className="tm-line">
                   <strong>
@@ -1265,5 +1282,41 @@ function TopicPicker({ root, sources, close, apply }) {
       })}
     </section>
     <button className="blue" disabled={!ids.length} onClick={() => apply(ids)}>确认选取（{ids.length}）</button>
+  </dialog>;
+}
+
+function StockPool({ root, stocks, initial, close, add }) {
+  const dialog = useRef(null);
+  const [query, search] = useState("");
+  const [target, choose] = useState(initial);
+  const pool = stockPool(root);
+  const dest = pool.groups.find(g => g.node.id === target)?.node || pool.groups[0]?.node;
+  useEffect(() => {
+    const el = dialog.current;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  return <dialog ref={dialog} className="tn-picker" aria-label="股票池" onCancel={close}>
+    <div className="tn-head"><strong>{root.title} · 股票池（{pool.stocks.size}）</strong>
+      <button aria-label="关闭" onClick={close}><X size={18}/></button></div>
+    {dest ? <>
+      <label>添加到<select style={{maxWidth:"78%"}} value={dest.id} onChange={e => choose(e.target.value)}>
+        {pool.groups.map(g => <option key={g.node.id} value={g.node.id}>{g.path}</option>)}
+      </select></label>
+      <input type="search" aria-label="搜索股票" placeholder="输入股票名称或代码" value={query} onChange={e => search(e.target.value)}/>
+      {stockSuggestions(stocks,query).results.map(s => {
+        const exists = dest.children.some(c => c.stock_code === s.code);
+        return <button key={s.code} disabled={exists} onClick={() => { add(dest.id,s); search(""); }}>
+          {s.name}　{s.code}　{exists ? "已添加" : "＋ 添加"}
+        </button>;
+      })}
+    </> : <p>当前题材没有可手动添加的分组</p>}
+    <section>
+      {!pool.stocks.size && <p>当前题材暂无股票</p>}
+      {[...pool.stocks].map(([code,{node,paths}]) => <div key={code} style={{padding:"10px 0",borderBottom:"1px solid #e4e9f5"}}>
+        <strong>{node.title}</strong>　{code}
+        {paths.map((path,i) => <div key={i}><small>{path}</small></div>)}
+      </div>)}
+    </section>
   </dialog>;
 }

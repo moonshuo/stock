@@ -201,7 +201,11 @@
 .tm-toolbar button:nth-child(3) {
   border-color: var(--border);
 }
+/* Keep modal scrolling and graph repaint in separate paint layers. */
+.tm:has(.tn-book[open]) .tm-world { visibility: hidden; }
 .tm-board {
+  contain: paint;
+  isolation: isolate;
   position: relative;
   overflow: hidden;
   flex: 1;
@@ -216,6 +220,8 @@
   cursor: grabbing;
 }
 .tm-world {
+  width: max-content;
+  will-change: transform;
   transform-origin: 0 0;
   position: absolute;
   pointer-events: none;
