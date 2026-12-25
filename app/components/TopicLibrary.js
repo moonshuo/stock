@@ -1134,7 +1134,7 @@ export default function TopicLibrary({ universe, stocks, onExit }) {
               </div>
             )}
             {panel === "notes" && selected && (
-              <TopicNotebook key={selected.id + (owner?.day || "")} node={selected} day={owner?.day || today()}
+              <TopicNotebook key={`notebook:${selected.id}:${owner?.day || ""}`} node={selected} day={owner?.day || today()}
                 topics={topics.filter(t => t.id !== root.id)} root={root} status={status} save={notes}
                 link={value => change((tree, n) => { n.noteTopicId = value; })}
                 close={() => { flush(); openPanel(null); }}
