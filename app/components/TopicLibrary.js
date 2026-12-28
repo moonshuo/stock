@@ -780,7 +780,10 @@ export default function TopicLibrary({ universe, stocks, onExit }) {
         n.collapsed = false;
       }, owner.id, owner.id);
       openPanel(null);
-      alert("已匹配 " + result.rows.length + " 只涨停股，保留人工调整。" + (result.confirmed ? "行情已收盘确认。" : "盘中结果暂定。") +
+      const openCount = result.rows.filter((r) => r.count === "open").length;
+      const sealedCount = result.rows.length - openCount;
+      alert("已匹配 " + sealedCount + " 只涨停股" + (openCount ? "、" + openCount + " 只炸板股" : "") + "，保留人工调整。" +
+        (result.confirmed ? "行情已收盘确认。" : "盘中结果暂定。") +
         (result.unavailable.length ? result.unavailable.length + " 只未取得有效行情，保留原状。" : ""));
     } catch (error) {
       alert("未同步：" + error.message);
@@ -1127,6 +1130,7 @@ export default function TopicLibrary({ universe, stocks, onExit }) {
                   <button onClick={() => promote(typeof parent.level === "number" ? parent.level + 1 :
                     (selected.previousLevel || 0) + 1)}>晋级</button>
                   <button onClick={() => promote("broken")}>断板</button>
+                  <button onClick={() => promote("open")}>炸板</button>
                   <button onClick={() => command("delete")}>移出梯队</button>
                 </>}
                 {buttons(actions.slice(-1), true)}

@@ -32,7 +32,8 @@ export function useTopicQuotes(root, calendar) {
     const byId = new Map(),
       groups = new Map();
     function visit(n, day) {
-      const date = n.dynamic ? n.day : day;
+      const raw = n.dynamic ? n.day : day;
+      const date = raw && raw > calendar.latest ? calendar.latest : raw;
       if (n.stock_code && date) {
         byId.set(n.id, date);
         if (!groups.has(date)) groups.set(date, new Set());
@@ -198,7 +199,8 @@ export function StockDays({ code, day, quote }) {
   )
     records[day] = { ...quote, auction: quote.auction ?? records[day]?.auction };
   const bars = Object.values(records).sort((a, b) => a.date.localeCompare(b.date));
-  const bar = records[picked];
+  const activeDay = records[picked] ? picked : bars.at(-1)?.date || picked;
+  const bar = records[activeDay];
   return (
     <section className="tm-stock-days">
       <div className="tm-line">
@@ -216,7 +218,7 @@ export function StockDays({ code, day, quote }) {
       ) : (
         <>
           <div className="tm-line">
-            <time>{picked}</time>
+            <time>{activeDay}</time>
             {bar && (
               <>
                 <b className={tone(bar.pct)}>
@@ -245,7 +247,7 @@ export function StockDays({ code, day, quote }) {
           ) : (
             <p>所选交易日暂无可用行情</p>
           )}
-          {!!bars.length && <Candles bars={bars} active={picked} pick={pick} />}
+          {!!bars.length && <Candles bars={bars} active={activeDay} pick={pick} />}
           <small>点击 K 线查看当日明细 · 缺少的交易日不绘制</small>
           <div className="tm-bar-table">
             <table>
@@ -265,7 +267,7 @@ export function StockDays({ code, day, quote }) {
                   .map((b) => (
                     <tr
                       key={b.date}
-                      className={b.date === picked ? "chosen" : ""}
+                      className={b.date === activeDay ? "chosen" : ""}
                       onClick={() => pick(b.date)}
                     >
                       <td>{b.date.slice(5)}</td>

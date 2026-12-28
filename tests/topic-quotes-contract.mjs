@@ -157,3 +157,91 @@ test("archive skips provisional quote, persists confirmed close and safely retri
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+test("future plan snapshots clamp quote and daily K-line dates to latest trading day without affecting past dates", async (t) => {
+  const { transformSync } = await import("esbuild");
+  const React = await import("react");
+  const jsxRuntime = await import("react/jsx-runtime");
+  const source = (await readFile(new URL("../app/components/TopicQuotes.js", import.meta.url), "utf8"))
+    .replace('import "./topicQuotes.css";', "");
+  const { code: compiled } = transformSync(source, { loader: "jsx", format: "cjs", jsx: "automatic" });
+  const states = [];
+  let cursor = 0;
+  const effects = [];
+  const hooks = {
+    ...React,
+    useMemo: (fn) => fn(),
+    useState(initial) {
+      const i = cursor++;
+      if (!(i in states)) states[i] = typeof initial === "function" ? initial() : initial;
+      return [states[i], (next) => { states[i] = typeof next === "function" ? next(states[i]) : next; }];
+    },
+    useEffect(fn) {
+      effects.push(fn);
+    },
+  };
+  const mod = { exports: {} };
+  new Function("module", "exports", "require", compiled)(
+    mod,
+    mod.exports,
+    (k) => (k === "react" ? hooks : k === "react/jsx-runtime" ? jsxRuntime : {}),
+  );
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const body = JSON.parse(init.body);
+    requests.push(body);
+    return Response.json({
+      date: body.date,
+      rows: {
+        "002785": {
+          "2026-12-28": { date: "2026-12-28", code: "002785", open: 27.36, high: 30.1, low: 27.03, close: 30.1, pre: 27.36, pct: 10.01, amount: 193575260, auction: 30096, confirmed: true },
+        },
+        "000888": {
+          "2026-12-24": { date: "2026-12-24", code: "000888", open: 18.2, high: 18.6, low: 18.0, close: 18.46, pre: 18.1, pct: 1.99, amount: 90000000, auction: 500000, confirmed: true },
+        },
+      },
+      warnings: [],
+    });
+  });
+
+  const calendar = {
+    days: ["2026-12-24", "2026-12-25", "2026-12-28", "2026-12-29"],
+    latest: "2026-12-28",
+    today: "2026-12-28",
+    closed: true,
+  };
+  const futurePlan = {
+    id: "obs",
+    dynamic: { template: "daily", snapshots: {} },
+    day: "2026-12-29",
+    collapsed: false,
+    children: [
+      {
+        id: "bat",
+        collapsed: false,
+        children: [{ id: "wls", stock_code: "002785", collapsed: false, children: [] }],
+      },
+      {
+        id: "hist",
+        dynamic: { template: "daily", snapshots: {} },
+        day: "2026-12-24",
+        collapsed: false,
+        children: [{ id: "ems", stock_code: "000888", collapsed: false, children: [] }],
+      },
+    ],
+  };
+
+  cursor = 0;
+  const market = mod.exports.useTopicQuotes(futurePlan, calendar);
+  assert.equal(market.byId.get("wls"), "2026-12-28");
+  assert.equal(market.byId.get("ems"), "2026-12-24");
+  while (effects.length) effects.shift()();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(
+    requests.map((r) => [r.date, r.codes, r.count]),
+    [
+      ["2026-12-28", ["002785"], 1],
+      ["2026-12-24", ["000888"], 1],
+    ],
+  );
+});
