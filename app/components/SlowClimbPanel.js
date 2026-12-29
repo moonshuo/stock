@@ -22,6 +22,7 @@ const REJECTION_LABELS = {
   low_liquidity: "近5日均换手<0.8%",
   turn_not_expanded: "换手未较底部放大(≥1.15x)",
   bias_5_out_of_range: "5日乖离超8.5%",
+  recent_crash: "近10日出现暴跌/跌停",
   not_bull_ma_alignment: "未形成多头排列",
   short_ma_not_rising: "5/10日线未同步向上",
   missing_pct_chg: "缺涨跌幅",
@@ -167,7 +168,7 @@ export default function SlowClimbPanel({ stocks = [] }) {
           <div>
             <h2 style={{ margin: 0, fontSize: 19, color: "#0f172a" }}>量价共振 · 趋势初现选股系统</h2>
             <p style={{ margin: "4px 0 0", fontSize: 13, color: "#475569" }}>
-              仅沪深主板 · 均线拐头(MA5&gt;MA10且站上MA20) · 成交量持续放大(VMA5/VMA10≥1.10) · 换手相对底部放大(≥1.15倍) · 不限涨停 · 5日乖离≤8.5% · 流通市值 {minCircMv}~{maxCircMv} 亿
+              仅沪深主板 · 均线拐头(MA5&gt;MA10且站上MA20) · VMA5/10≥1.10或底部放量中继 · 换手较底部放大≥1.15倍 · 近10日无暴跌跌停 · 不限涨停 · 5日乖离≤8.5% · 流通市值 {minCircMv}~{maxCircMv} 亿
             </p>
           </div>
           {payload?.downloads && (
@@ -527,8 +528,8 @@ export default function SlowClimbPanel({ stocks = [] }) {
                 <th style={{ padding: "10px 10px", textAlign: "center" }}>评级</th>
                 <th style={{ padding: "10px 10px" }}>总分</th>
                 <th style={{ padding: "10px 10px" }}>均线(30)</th>
-                <th style={{ padding: "10px 10px" }}>K线(20)</th>
-                <th style={{ padding: "10px 10px" }}>量价(35)</th>
+                <th style={{ padding: "10px 10px" }}>趋势/K线(25)</th>
+                <th style={{ padding: "10px 10px" }}>量价(30)</th>
                 <th style={{ padding: "10px 10px" }}>位置(15)</th>
                 <th style={{ padding: "10px 10px" }}>扣分</th>
                 <th style={{ padding: "10px 10px" }}>最新价</th>
@@ -647,28 +648,28 @@ export default function SlowClimbPanel({ stocks = [] }) {
                           <td colSpan={17} style={{ padding: "12px 16px", whiteSpace: "normal" }}>
                             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12, fontSize: 12.5 }}>
                               <div style={{ background: "#fff", padding: 10, borderRadius: 8, border: "1px solid #e2e8f0" }}>
-                                <strong>维度一：量价配合与换手放大（{item.vol_score}/35）</strong>
+                                <strong>维度一：量价配合与持续放量（{item.vol_score}/30）</strong>
                                 <p style={{ margin: "6px 0 0", color: "#475569" }}>
-                                  • 温和堆量比(VMA5/10)：<b>{b.vol_stack ?? "-"}分</b>（{m.vol_stack ?? "-"}）<br />
-                                  • 量能持续抬升：<b>{b.vol_rise ?? "-"}分</b>（较3日前 {m.vol_rise_3 ? "↑" : "→"} / 较5日前 {m.vol_rise_5 ? "↑" : "→"}）<br />
-                                  • 阳放阴缩量比：<b>{b.ud_vol ?? "-"}分</b>（{m.ud_ratio ?? "-"}）<br />
-                                  • 相对底部换手放大：<b>{b.turn_expand ?? "-"}分</b>（{m.turn_expand ?? "-"}倍，近5日均 {m.avg_turn_5_pct ?? "-"}% / 底部基准 {m.turn_base_pct ?? "-"}%）
+                                  • 相对底部换手放大：<b>{b.turn_expand ?? "-"}分</b>（{m.turn_expand ?? "-"}倍，近5日均 {m.avg_turn_5_pct ?? "-"}% / 底部基准 {m.turn_base_pct ?? "-"}%）<br />
+                                  • 短期堆量比(VMA5/10)：<b>{b.vol_stack ?? "-"}分</b>（{m.vol_stack ?? "-"}）<br />
+                                  • 量能抬升：<b>{b.vol_rise ?? "-"}分</b>（较3日前 {m.vol_rise_3 ? "↑" : "→"} / 较5日前 {m.vol_rise_5 ? "↑" : "→"} / 超VMA20 {m.vol_above_vma20 ? "是" : "否"}）<br />
+                                  • 标准化阳放阴缩：<b>{b.ud_vol ?? "-"}分</b>（{m.norm_ud_ratio ?? m.ud_ratio ?? "-"}）
                                 </p>
                               </div>
                               <div style={{ background: "#fff", padding: 10, borderRadius: 8, border: "1px solid #e2e8f0" }}>
-                                <strong>维度二：均线拐头与趋势初现（{item.ma_score}/30）</strong>
+                                <strong>维度二：均线趋势与斜率强度（{item.ma_score}/30）</strong>
                                 <p style={{ margin: "6px 0 0", color: "#475569" }}>
                                   • 趋势结构({m.trend_mode || "-"})：<b>{b.ma_struct ?? "-"}分</b>（MA5={m.ma5 ?? "-"} / MA10={m.ma10 ?? "-"} / MA20={m.ma20 ?? "-"}）<br />
-                                  • 5日线推升斜率：<b>{b.slope_5 ?? "-"}分</b>（{m.slope_5_pct ?? "-"}%）<br />
+                                  • 5日线推升斜率：<b>{b.slope_5 ?? "-"}分</b>（{m.slope_5_pct ?? "-"}%，不惩罚陡坡）<br />
                                   • 5日乖离舒适度：<b>{b.bias_5 ?? "-"}分</b>（乖离 {m.bias_5_pct ?? "-"}%）
                                 </p>
                               </div>
                               <div style={{ background: "#fff", padding: 10, borderRadius: 8, border: "1px solid #e2e8f0" }}>
-                                <strong>维度三：K线节奏与重心抬升（{item.kline_score}/20）</strong>
+                                <strong>维度三：趋势流畅度与K线质量（{item.kline_score}/25）</strong>
                                 <p style={{ margin: "6px 0 0", color: "#475569" }}>
-                                  • 近8日阳线天数：<b>{b.up_days ?? "-"}分</b>（{m.up_days_8 ?? "-"} 天）<br />
+                                  • 趋势流畅度(R²)：<b>{b.smoothness ?? "-"}分</b>（有效 {m.eff_r2 ?? "-"} · 12日 {m.r2_12 ?? "-"} / 7日 {m.r2_7 ?? "-"}）<br />
+                                  • 近10日最大单日跌幅：<b>{b.drawdown_ctrl ?? "-"}分</b>（{m.worst_drop_10_pct ?? "-"}%）<br />
                                   • 重心抬升与承接：<b>{b.step_hold ?? "-"}分</b>（均价抬升 {m.step_up ? "是" : "否"} / 近3日守MA5 {m.hold_ma5 ? "是" : "否"}）<br />
-                                  • 近5日均上影线：<b>{b.upper_shadow ?? "-"}分</b>（{m.avg_upper_5_pct ?? "-"}%）<br />
                                   • 近10日参考涨幅：{m.ret_10_pct ?? "-"}%
                                 </p>
                               </div>
@@ -676,7 +677,7 @@ export default function SlowClimbPanel({ stocks = [] }) {
                                 <strong>维度四：筹码位置与底部蓄势（{item.pos_score}/15）</strong>
                                 <p style={{ margin: "6px 0 0", color: "#475569" }}>
                                   • 近40日价格分位(pos_40)：<b>{b.pos_40 ?? "-"}分</b>（{(Number(m.pos_40 || 0) * 100).toFixed(1)}%）<br />
-                                  • 底部反转/试盘洗盘：<b>{b.base_or_trial ?? "-"}分</b>
+                                  • 底部反转/试盘/新高突破：<b>{b.base_or_trial ?? "-"}分</b>
                                   {m.base_trigger ? `（${m.base_trigger}${m.trial_date ? ` · 试盘 ${m.trial_date} +${m.trial_pct_chg}%` : ""}）` : "（未触发）"}
                                   <br />
                                   • 前期回撤/反弹：{m.base_drawdown_pct ?? "-"}% / {m.base_rebound_pct ?? "-"}%
