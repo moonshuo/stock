@@ -98,3 +98,86 @@
   left: 10px;
   right: auto;
 }
+.tm-stock-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.16);
+  z-index: 60;
+}
+.tm-stock-sheet {
+  --blue: #3656c6;
+  --border: #dfe5f0;
+  --pale: #edf2ff;
+  --muted: #647490;
+  position: fixed;
+  top: 74px;
+  right: 16px;
+  bottom: 16px;
+  width: min(464px, calc(100vw - 24px));
+  z-index: 61;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 10px 32px rgba(35, 63, 114, 0.16);
+  padding: 18px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: #1c2b43;
+  font:
+    14px "PingFang SC",
+    "Microsoft Yahei",
+    system-ui,
+    sans-serif;
+  line-height: 1.9;
+}
+.tm-stock-sheet .tm-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.tm-stock-sheet button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  white-space: nowrap;
+  padding: 6px 8px;
+  color: #40526f;
+  line-height: 1.35;
+  cursor: pointer;
+}
+.tm-stock-sheet button:hover,
+.tm-stock-sheet .chosen {
+  color: var(--blue);
+  background: var(--pale);
+}
+.tm-stock-sheet h3 {
+  margin: 10px 0 4px;
+  font-size: 16px;
+  color: #1c2b43;
+}
+.tm-stock-sheet h4 {
+  margin: 14px 0 4px;
+  font-size: 14px;
+  color: #1c2b43;
+}
+.tm-stock-sheet article {
+  border-top: 1px solid var(--border);
+  margin-top: 10px;
+  padding-top: 10px;
+}
+.tm-stock-sheet p {
+  margin: 4px 0;
+  color: #506582;
+}
+.tm-stock-sheet small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.tm-stock-sheet svg {
+  flex: none;
+}

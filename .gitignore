@@ -46,6 +46,7 @@ data/leader-v3/
 data/leader-v4/
 data/leader-v5/
 data/limit_up_scans/
+data/slow_climb_cache/
 data/notes.backup.json
 
 # Build/deployment archives and OS metadata
