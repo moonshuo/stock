@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { RefreshCw, Search, FolderPlus, Layers, ChevronDown, ChevronRight, X, CheckCircle2, Inbox } from "lucide-react";
+import { RefreshCw, Search, FolderPlus, Layers, ChevronDown, ChevronRight, X, CheckCircle2, Inbox, Tag, Plus } from "lucide-react";
 import { StockDays } from "./TopicQuotes";
 
 const NEW_TOPIC_VALUE = "__NEW_TOPIC__";
@@ -29,10 +29,15 @@ export default function FirstBoardPanel({ stocks = [] }) {
   const [keyword, setKeyword] = useState("");
   const [showContinuous, setShowContinuous] = useState(false);
   const [selectedStock, setSelectedStock] = useState(null);
+  const [hoveredCode, setHoveredCode] = useState("");
 
-  // 每只未分类股票的归类表单状态：{ [code]: { topicId, subNodeId, newTopicTitle } }
-  const [drafts, setDrafts] = useState({});
-  const [submittingCode, setSubmittingCode] = useState("");
+  // 弹窗归类状态
+  const [classifyTarget, setClassifyTarget] = useState(null);
+  const [modalTopicId, setModalTopicId] = useState("");
+  const [modalSubNodeId, setModalSubNodeId] = useState("");
+  const [modalNewTitle, setModalNewTitle] = useState("");
+  const [modalError, setModalError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const [parking, setParking] = useState(false);
 
   const stockByCode = useMemo(() => {
@@ -45,13 +50,18 @@ export default function FirstBoardPanel({ stocks = [] }) {
   }, [stocks]);
 
   useEffect(() => {
-    if (!selectedStock) return undefined;
     const onKeyDown = (e) => {
-      if (e.key === "Escape") setSelectedStock(null);
+      if (e.key === "Escape") {
+        if (classifyTarget) {
+          if (!submitting) closeClassifyModal();
+        } else if (selectedStock) {
+          setSelectedStock(null);
+        }
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [selectedStock]);
+  }, [classifyTarget, selectedStock, submitting]);
 
   async function loadFirstBoards(targetDate = "", forceRefresh = false) {
     if (forceRefresh) setRefreshing(true);
@@ -79,33 +89,36 @@ export default function FirstBoardPanel({ stocks = [] }) {
     loadFirstBoards("");
   }, []);
 
-  function updateDraft(code, patch) {
-    setDrafts((prev) => ({
-      ...prev,
-      [code]: {
-        topicId: "",
-        subNodeId: "",
-        newTopicTitle: "",
-        ...(prev[code] || {}),
-        ...patch,
-      },
-    }));
+  function openClassifyModal(stock) {
+    setClassifyTarget(stock);
+    setModalTopicId("");
+    setModalSubNodeId("");
+    setModalNewTitle("");
+    setModalError("");
   }
 
-  async function handleClassify(stock) {
-    const draft = drafts[stock.code] || {};
-    const isNew = draft.topicId === NEW_TOPIC_VALUE;
-    if (!draft.topicId) {
-      setError(`请先为 ${stock.name}(${stock.code}) 选择目标题材`);
+  function closeClassifyModal() {
+    setClassifyTarget(null);
+    setModalTopicId("");
+    setModalSubNodeId("");
+    setModalNewTitle("");
+    setModalError("");
+  }
+
+  async function handleConfirmClassify() {
+    if (!classifyTarget) return;
+    const isNew = modalTopicId === NEW_TOPIC_VALUE;
+    if (!modalTopicId) {
+      setModalError("请先选择一个目标题材，或点击「+ 新建题材」");
       return;
     }
-    if (isNew && !String(draft.newTopicTitle || "").trim()) {
-      setError("请输入新题材名称");
+    if (isNew && !modalNewTitle.trim()) {
+      setModalError("请输入新题材名称");
       return;
     }
 
-    setSubmittingCode(stock.code);
-    setError("");
+    setSubmitting(true);
+    setModalError("");
     setNotice("");
     try {
       const res = await fetch("/api/first-board", {
@@ -113,26 +126,24 @@ export default function FirstBoardPanel({ stocks = [] }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "classify",
-          code: stock.code,
-          name: stock.name,
-          topicId: isNew ? "" : draft.topicId,
-          subNodeId: isNew ? "" : draft.subNodeId || "",
-          newTopicTitle: isNew ? String(draft.newTopicTitle).trim() : "",
+          code: classifyTarget.code,
+          name: classifyTarget.name,
+          topicId: isNew ? "" : modalTopicId,
+          subNodeId: isNew ? "" : modalSubNodeId || "",
+          newTopicTitle: isNew ? modalNewTitle.trim() : "",
         }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`);
-      setNotice(`已将 ${stock.name}(${stock.code}) 归类至「${json.topicTitle}${json.destTitle ? ` / ${json.destTitle}` : ""}」`);
-      setDrafts((prev) => {
-        const next = { ...prev };
-        delete next[stock.code];
-        return next;
-      });
+      setNotice(
+        `已将 ${classifyTarget.name}(${classifyTarget.code}) 归类至「${json.topicTitle}${json.destTitle ? ` / ${json.destTitle}` : ""}」`,
+      );
+      closeClassifyModal();
       await loadFirstBoards(data?.date || date, false);
     } catch (err) {
-      setError(err.message || "归类失败");
+      setModalError(err.message || "归类失败");
     } finally {
-      setSubmittingCode("");
+      setSubmitting(false);
     }
   }
 
@@ -199,8 +210,12 @@ export default function FirstBoardPanel({ stocks = [] }) {
   const activeSector = selectedStock ? stockByCode.get(selectedStock.code) : null;
   const unsyncedCount = (data?.unclassifiedStocks || []).filter((s) => !s.inUnclassifiedTopicNode).length;
 
+  const modalTopic = topicOptions.find((t) => t.id === modalTopicId);
+  const modalIsNew = modalTopicId === NEW_TOPIC_VALUE;
+  const modalSector = classifyTarget ? stockByCode.get(classifyTarget.code) : null;
+
   return (
-    <section style={{ padding: "16px 20px 40px", display: "grid", gap: 14 }}>
+    <section style={{ padding: "16px 20px 40px", display: "grid", gap: 14, maxWidth: "100%", boxSizing: "border-box" }}>
       {/* Header & Controls */}
       <header
         style={{
@@ -393,6 +408,7 @@ export default function FirstBoardPanel({ stocks = [] }) {
                 borderRadius: 7,
                 border: "1px solid #cbd5e1",
                 fontSize: 12.5,
+                boxSizing: "border-box",
               }}
             />
           </div>
@@ -554,7 +570,7 @@ export default function FirstBoardPanel({ stocks = [] }) {
 
           {/* Unclassified Topic Library */}
           {viewMode !== "classified" && (
-            <div style={{ background: "#fff", border: "1px solid #f59e0b", borderRadius: 12, overflow: "hidden" }}>
+            <div style={{ background: "#fff", border: "1px solid #f59e0b", borderRadius: 12, overflow: "hidden", maxWidth: "100%" }}>
               <div
                 style={{
                   padding: "12px 16px",
@@ -565,13 +581,17 @@ export default function FirstBoardPanel({ stocks = [] }) {
                   alignItems: "center",
                   flexWrap: "wrap",
                   gap: 10,
+                  boxSizing: "border-box",
                 }}
               >
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                   <Inbox size={17} color="#b45309" />
                   <strong style={{ color: "#92400e", fontSize: 15 }}>未分类题材库（待分类）</strong>
                   <span style={{ padding: "1px 8px", borderRadius: 999, background: "#fef3c7", color: "#92400e", border: "1px solid #f59e0b", fontSize: 12, fontWeight: 600 }}>
                     {filteredUnclassified.length} 只
+                  </span>
+                  <span style={{ fontSize: 12, color: "#92400e", opacity: 0.85 }}>
+                    点击股票旁「归类」弹窗选择目标题材
                   </span>
                 </div>
                 {(data?.unclassifiedStocks || []).length > 0 && (
@@ -590,15 +610,18 @@ export default function FirstBoardPanel({ stocks = [] }) {
                       color: unsyncedCount === 0 ? "#92400e" : "#fff",
                       fontSize: 12.5,
                       fontWeight: 600,
+                      maxWidth: "100%",
+                      whiteSpace: "normal",
+                      lineHeight: 1.3,
                       cursor: parking || unsyncedCount === 0 ? "default" : "pointer",
                     }}
                   >
-                    <FolderPlus size={14} />
+                    <FolderPlus size={14} style={{ flexShrink: 0 }} />
                     {parking
                       ? "同步中…"
                       : unsyncedCount === 0
-                        ? "已全部同步至题材库「未分类题材库」"
-                        : `一键同步到题材库「未分类题材库」(${unsyncedCount} 只新)`}
+                        ? "已全部同步至「未分类题材库」"
+                        : `同步至「未分类题材库」(${unsyncedCount})`}
                   </button>
                 )}
               </div>
@@ -612,56 +635,85 @@ export default function FirstBoardPanel({ stocks = [] }) {
                   <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
                     <thead>
                       <tr style={{ background: "#f8fafc", color: "#475569", borderBottom: "1px solid #e2e8f0", textAlign: "right" }}>
-                        <th style={{ padding: "8px 12px", textAlign: "left" }}>代码 / 名称</th>
+                        <th style={{ padding: "8px 12px", textAlign: "left" }}>代码 / 名称 / 操作</th>
                         <th style={{ padding: "8px 10px", textAlign: "left" }}>产业分类参考</th>
                         <th style={{ padding: "8px 8px", textAlign: "center" }}>板块</th>
                         <th style={{ padding: "8px 8px" }}>涨幅</th>
                         <th style={{ padding: "8px 8px" }}>最新价</th>
-                        <th style={{ padding: "8px 10px" }}>成交额(亿)</th>
-                        <th style={{ padding: "8px 12px", textAlign: "left" }}>归类至自定义题材库</th>
+                        <th style={{ padding: "8px 14px" }}>成交额(亿)</th>
                       </tr>
                     </thead>
                     <tbody>
                       {filteredUnclassified.map((s) => {
                         const b = boardBadgeStyle(s.limitType);
-                        const draft = drafts[s.code] || {};
-                        const selectedTopic = topicOptions.find((t) => t.id === draft.topicId);
-                        const isNew = draft.topicId === NEW_TOPIC_VALUE;
-                        const busy = submittingCode === s.code;
+                        const isActiveModal = classifyTarget?.code === s.code;
+                        const isHovered = hoveredCode === s.code;
                         return (
-                          <tr key={s.code} style={{ borderBottom: "1px solid #f1f5f9", textAlign: "right" }}>
+                          <tr
+                            key={s.code}
+                            onMouseEnter={() => setHoveredCode(s.code)}
+                            onMouseLeave={() => setHoveredCode("")}
+                            style={{
+                              borderBottom: "1px solid #f1f5f9",
+                              textAlign: "right",
+                              background: isActiveModal ? "#eff6ff" : isHovered ? "#f8fafc" : "#fff",
+                              transition: "background 0.12s ease",
+                            }}
+                          >
                             <td style={{ padding: "8px 12px", textAlign: "left", whiteSpace: "nowrap" }}>
-                              <button
-                                type="button"
-                                onClick={() => setSelectedStock(s)}
-                                style={{
-                                  background: "none",
-                                  border: "none",
-                                  padding: 0,
-                                  color: "#1d4ed8",
-                                  fontWeight: 600,
-                                  cursor: "pointer",
-                                  textDecoration: "underline",
-                                  textUnderlineOffset: 2,
-                                }}
-                              >
-                                {s.name}
-                              </button>
-                              <span style={{ fontFamily: "monospace", color: "#64748b", marginLeft: 6, fontSize: 12 }}>{s.code}</span>
-                              {s.inUnclassifiedTopicNode && (
-                                <span
+                              <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                                <button
+                                  type="button"
+                                  onClick={() => openClassifyModal(s)}
                                   style={{
-                                    marginLeft: 6,
-                                    padding: "1px 5px",
-                                    borderRadius: 4,
-                                    background: "#fef3c7",
-                                    color: "#92400e",
-                                    fontSize: 10.5,
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    gap: 4,
+                                    padding: "3px 9px",
+                                    borderRadius: 6,
+                                    border: isActiveModal ? "1px solid #1d4ed8" : "1px solid #2563eb",
+                                    background: isActiveModal ? "#1d4ed8" : "#eff6ff",
+                                    color: isActiveModal ? "#fff" : "#1d4ed8",
+                                    fontSize: 12,
+                                    fontWeight: 600,
+                                    cursor: "pointer",
                                   }}
                                 >
-                                  已入库待分
-                                </span>
-                              )}
+                                  <Tag size={12} />
+                                  归类
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedStock(s)}
+                                  style={{
+                                    background: "none",
+                                    border: "none",
+                                    padding: 0,
+                                    color: "#0f172a",
+                                    fontWeight: 600,
+                                    cursor: "pointer",
+                                    textDecoration: "underline",
+                                    textDecorationColor: "#cbd5e1",
+                                    textUnderlineOffset: 3,
+                                  }}
+                                >
+                                  {s.name}
+                                </button>
+                                <span style={{ fontFamily: "monospace", color: "#64748b", fontSize: 12 }}>{s.code}</span>
+                                {s.inUnclassifiedTopicNode && (
+                                  <span
+                                    style={{
+                                      padding: "1px 5px",
+                                      borderRadius: 4,
+                                      background: "#fef3c7",
+                                      color: "#92400e",
+                                      fontSize: 10.5,
+                                    }}
+                                  >
+                                    已入库待分
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             <td style={{ padding: "8px 10px", textAlign: "left", color: "#64748b", fontSize: 12 }}>
                               {s.sectorHint || "未归类"}
@@ -673,64 +725,7 @@ export default function FirstBoardPanel({ stocks = [] }) {
                             </td>
                             <td style={{ padding: "8px 8px", color: "#dc2626", fontWeight: 600, whiteSpace: "nowrap" }}>+{fmtNum(s.changePct)}%</td>
                             <td style={{ padding: "8px 8px" }}>{fmtNum(s.price)}</td>
-                            <td style={{ padding: "8px 10px" }}>{fmtNum(s.amountYi)}</td>
-                            <td style={{ padding: "8px 12px", textAlign: "left", whiteSpace: "nowrap" }}>
-                              <div style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
-                                <select
-                                  value={draft.topicId || ""}
-                                  onChange={(e) => updateDraft(s.code, { topicId: e.target.value, subNodeId: "" })}
-                                  style={{ padding: "4px 6px", borderRadius: 6, border: "1px solid #cbd5e1", fontSize: 12 }}
-                                >
-                                  <option value="">选择题材…</option>
-                                  {topicOptions.map((t) => (
-                                    <option key={t.id} value={t.id}>
-                                      {t.title}
-                                    </option>
-                                  ))}
-                                  <option value={NEW_TOPIC_VALUE}>+ 新建题材…</option>
-                                </select>
-                                {isNew ? (
-                                  <input
-                                    value={draft.newTopicTitle || ""}
-                                    onChange={(e) => updateDraft(s.code, { newTopicTitle: e.target.value })}
-                                    placeholder="新题材名称"
-                                    style={{ width: 110, padding: "4px 6px", borderRadius: 6, border: "1px solid #cbd5e1", fontSize: 12 }}
-                                  />
-                                ) : (
-                                  selectedTopic && selectedTopic.subfolders.length > 0 && (
-                                    <select
-                                      value={draft.subNodeId || ""}
-                                      onChange={(e) => updateDraft(s.code, { subNodeId: e.target.value })}
-                                      style={{ padding: "4px 6px", borderRadius: 6, border: "1px solid #cbd5e1", fontSize: 12 }}
-                                    >
-                                      <option value="">根层级</option>
-                                      {selectedTopic.subfolders.map((sub) => (
-                                        <option key={sub.id} value={sub.id}>
-                                          {sub.path}
-                                        </option>
-                                      ))}
-                                    </select>
-                                  )
-                                )}
-                                <button
-                                  type="button"
-                                  disabled={busy || !draft.topicId}
-                                  onClick={() => handleClassify(s)}
-                                  style={{
-                                    padding: "4px 10px",
-                                    borderRadius: 6,
-                                    border: "none",
-                                    background: busy || !draft.topicId ? "#cbd5e1" : "#166534",
-                                    color: "#fff",
-                                    fontSize: 12,
-                                    fontWeight: 600,
-                                    cursor: busy || !draft.topicId ? "default" : "pointer",
-                                  }}
-                                >
-                                  {busy ? "保存中" : "归类"}
-                                </button>
-                              </div>
-                            </td>
+                            <td style={{ padding: "8px 14px" }}>{fmtNum(s.amountYi)}</td>
                           </tr>
                         );
                       })}
@@ -742,6 +737,283 @@ export default function FirstBoardPanel({ stocks = [] }) {
           )}
         </>
       )}
+
+      {/* Centered Classify Modal */}
+      {classifyTarget && (() => {
+        const b = boardBadgeStyle(classifyTarget.limitType);
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="归类至自定义题材库"
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !submitting) closeClassifyModal();
+            }}
+            style={{
+              position: "fixed",
+              inset: 0,
+              zIndex: 1200,
+              background: "rgba(15, 23, 42, 0.45)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: 16,
+            }}
+          >
+            <div
+              style={{
+                width: "100%",
+                maxWidth: 540,
+                background: "#fff",
+                borderRadius: 14,
+                border: "1px solid #cbd5e1",
+                boxShadow: "0 20px 50px rgba(15, 23, 42, 0.25)",
+                overflow: "hidden",
+                display: "flex",
+                flexDirection: "column",
+                maxHeight: "90vh",
+              }}
+            >
+              {/* Modal Header */}
+              <div
+                style={{
+                  padding: "14px 18px",
+                  background: "#f8fafc",
+                  borderBottom: "1px solid #e2e8f0",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "flex-start",
+                  gap: 12,
+                }}
+              >
+                <div style={{ display: "grid", gap: 6 }}>
+                  <div style={{ fontSize: 12, color: "#64748b", fontWeight: 500 }}>归类至自定义题材库</div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <strong style={{ fontSize: 20, color: "#0f172a" }}>{classifyTarget.name}</strong>
+                    <span style={{ fontFamily: "monospace", fontSize: 14, color: "#475569", background: "#e2e8f0", padding: "1px 6px", borderRadius: 5 }}>
+                      {classifyTarget.code}
+                    </span>
+                    <span style={{ padding: "2px 7px", borderRadius: 999, background: b.bg, color: b.fg, border: `1px solid ${b.border}`, fontSize: 11.5, fontWeight: 700 }}>
+                      {classifyTarget.limitType}
+                    </span>
+                    <span style={{ color: "#dc2626", fontWeight: 700, fontSize: 14 }}>+{fmtNum(classifyTarget.changePct)}%</span>
+                  </div>
+                  <div style={{ fontSize: 12.5, color: "#475569", display: "flex", gap: 12, flexWrap: "wrap" }}>
+                    <span>最新价 <b>{fmtNum(classifyTarget.price)}</b></span>
+                    <span>成交额 <b>{fmtNum(classifyTarget.amountYi)}</b> 亿</span>
+                    {classifyTarget.sectorHint && <span>产业参考：{classifyTarget.sectorHint}</span>}
+                  </div>
+                  {modalSector?.product_tags?.length > 0 && (
+                    <div style={{ fontSize: 11.5, color: "#64748b" }}>
+                      产品标签：{modalSector.product_tags.slice(0, 6).join("、")}
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={closeClassifyModal}
+                  aria-label="关闭弹窗"
+                  style={{
+                    background: "#fff",
+                    border: "1px solid #cbd5e1",
+                    borderRadius: 8,
+                    padding: 5,
+                    cursor: submitting ? "default" : "pointer",
+                    color: "#475569",
+                    display: "inline-flex",
+                  }}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              {/* Modal Body */}
+              <div style={{ padding: "16px 18px", display: "grid", gap: 16, overflowY: "auto" }}>
+                <div style={{ display: "grid", gap: 8 }}>
+                  <div style={{ fontSize: 13, fontWeight: 600, color: "#1e293b" }}>选择目标题材</div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                    {topicOptions.map((t) => {
+                      const active = modalTopicId === t.id;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => {
+                            setModalTopicId(t.id);
+                            setModalSubNodeId("");
+                            setModalError("");
+                          }}
+                          style={{
+                            padding: "6px 12px",
+                            borderRadius: 8,
+                            border: active ? "1px solid #2563eb" : "1px solid #cbd5e1",
+                            background: active ? "#2563eb" : "#fff",
+                            color: active ? "#fff" : "#334155",
+                            fontSize: 13,
+                            fontWeight: active ? 600 : 500,
+                            cursor: "pointer",
+                          }}
+                        >
+                          {t.title}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setModalTopicId(NEW_TOPIC_VALUE);
+                        setModalSubNodeId("");
+                        setModalError("");
+                      }}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 4,
+                        padding: "6px 12px",
+                        borderRadius: 8,
+                        border: modalIsNew ? "1px solid #166534" : "1px dashed #64748b",
+                        background: modalIsNew ? "#166534" : "#f8fafc",
+                        color: modalIsNew ? "#fff" : "#334155",
+                        fontSize: 13,
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <Plus size={14} /> 新建题材
+                    </button>
+                  </div>
+                </div>
+
+                {modalIsNew && (
+                  <div style={{ display: "grid", gap: 6 }}>
+                    <label style={{ fontSize: 13, fontWeight: 600, color: "#1e293b" }}>新题材名称</label>
+                    <input
+                      autoFocus
+                      value={modalNewTitle}
+                      onChange={(e) => {
+                        setModalNewTitle(e.target.value);
+                        setModalError("");
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !submitting) handleConfirmClassify();
+                      }}
+                      placeholder="例如：网络安全、环保、低空经济…"
+                      style={{
+                        padding: "8px 10px",
+                        borderRadius: 8,
+                        border: "1px solid #94a3b8",
+                        fontSize: 13.5,
+                      }}
+                    />
+                  </div>
+                )}
+
+                {!modalIsNew && modalTopic && modalTopic.subfolders.length > 0 && (
+                  <div style={{ display: "grid", gap: 8 }}>
+                    <div style={{ fontSize: 13, fontWeight: 600, color: "#1e293b" }}>
+                      选择子分组（可选，默认放在「{modalTopic.title}」根层级）
+                    </div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 7 }}>
+                      <button
+                        type="button"
+                        onClick={() => setModalSubNodeId("")}
+                        style={{
+                          padding: "5px 10px",
+                          borderRadius: 7,
+                          border: modalSubNodeId === "" ? "1px solid #0f172a" : "1px solid #cbd5e1",
+                          background: modalSubNodeId === "" ? "#0f172a" : "#fff",
+                          color: modalSubNodeId === "" ? "#fff" : "#475569",
+                          fontSize: 12.5,
+                          cursor: "pointer",
+                        }}
+                      >
+                        根层级
+                      </button>
+                      {modalTopic.subfolders.map((sub) => {
+                        const active = modalSubNodeId === sub.id;
+                        return (
+                          <button
+                            key={sub.id}
+                            type="button"
+                            onClick={() => setModalSubNodeId(sub.id)}
+                            style={{
+                              padding: "5px 10px",
+                              borderRadius: 7,
+                              border: active ? "1px solid #0f172a" : "1px solid #cbd5e1",
+                              background: active ? "#0f172a" : "#fff",
+                              color: active ? "#fff" : "#475569",
+                              fontSize: 12.5,
+                              cursor: "pointer",
+                            }}
+                          >
+                            {sub.path}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {modalError && (
+                  <div role="alert" style={{ padding: "8px 12px", borderRadius: 8, background: "#fef2f2", border: "1px solid #fecaca", color: "#b91c1c", fontSize: 12.5 }}>
+                    {modalError}
+                  </div>
+                )}
+              </div>
+
+              {/* Modal Footer */}
+              <div
+                style={{
+                  padding: "12px 18px",
+                  background: "#f8fafc",
+                  borderTop: "1px solid #e2e8f0",
+                  display: "flex",
+                  justifyContent: "flex-end",
+                  gap: 10,
+                }}
+              >
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={closeClassifyModal}
+                  style={{
+                    padding: "7px 16px",
+                    borderRadius: 8,
+                    border: "1px solid #cbd5e1",
+                    background: "#fff",
+                    color: "#334155",
+                    fontSize: 13,
+                    fontWeight: 500,
+                    cursor: submitting ? "default" : "pointer",
+                  }}
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting || !modalTopicId || (modalIsNew && !modalNewTitle.trim())}
+                  onClick={handleConfirmClassify}
+                  style={{
+                    padding: "7px 18px",
+                    borderRadius: 8,
+                    border: "none",
+                    background:
+                      submitting || !modalTopicId || (modalIsNew && !modalNewTitle.trim()) ? "#94a3b8" : "#166534",
+                    color: "#fff",
+                    fontSize: 13,
+                    fontWeight: 600,
+                    cursor:
+                      submitting || !modalTopicId || (modalIsNew && !modalNewTitle.trim()) ? "default" : "pointer",
+                  }}
+                >
+                  {submitting ? "保存中…" : "确认归类"}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Stock detail drawer */}
       {selectedStock && (
@@ -758,6 +1030,29 @@ export default function FirstBoardPanel({ stocks = [] }) {
               </button>
             </div>
             <div className="tm-stock-sheet-body">
+              {(selectedStock.topics || []).length === 0 &&
+                (data?.unclassifiedStocks || []).some((u) => u.code === selectedStock.code) && (
+                  <button
+                    type="button"
+                    onClick={() => openClassifyModal(selectedStock)}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      marginBottom: 12,
+                      padding: "6px 12px",
+                      borderRadius: 8,
+                      border: "1px solid #2563eb",
+                      background: "#eff6ff",
+                      color: "#1d4ed8",
+                      fontSize: 13,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <Tag size={14} /> 归类到自定义题材库
+                  </button>
+                )}
               <StockDays code={selectedStock.code} day={data?.date || date} quote={selectedStock} />
               {activeSector && (
                 <div style={{ marginTop: 14, padding: 12, borderRadius: 8, background: "#f8fafc", border: "1px solid #e2e8f0", fontSize: 12.5 }}>
