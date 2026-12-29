@@ -110,7 +110,7 @@ export async function GET(request) {
     const available = await listAvailableSnapshots();
     const targetDate = requestedDate || available[0];
     if (!targetDate) {
-      return NextResponse.json({ error: "尚无已生成的慢牛爬坡报表，请先运行一次选股扫描" }, { status: 404 });
+      return NextResponse.json({ error: "尚无已生成的量价趋势报表，请先运行一次选股扫描" }, { status: 404 });
     }
     const compact = targetDate.replace(/-/g, "");
     const filename = `slow_climb_${compact}.${format}`;
@@ -215,12 +215,12 @@ export async function POST(request) {
     if (error?.killed || error?.signal === "SIGTERM") {
       return NextResponse.json(
         {
-          error: "慢牛爬坡选股执行超时（超过 600 秒），已保存 SQLite 同步断点，请重新点击“运行全市场扫描”从断点继续。",
+          error: "量价趋势选股执行超时（超过 600 秒），已保存 SQLite 同步断点，请重新点击“运行全市场扫描”从断点继续。",
         },
         { status: 504 },
       );
     }
     const detail = error?.stderr ? `${error.message} (${String(error.stderr).trim().slice(-240)})` : error.message;
-    return NextResponse.json({ error: `慢牛爬坡选股执行失败：${detail}` }, { status: 500 });
+    return NextResponse.json({ error: `量价趋势选股执行失败：${detail}` }, { status: 500 });
   }
 }
