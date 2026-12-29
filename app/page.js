@@ -4,7 +4,7 @@ import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useSta
 import {
   Search, Plus, ChevronRight, ChevronDown, Layers3, Building2, Download,
   Check, X, Trash2, FolderTree, PanelLeftClose, PanelLeftOpen, AlertTriangle,
-  ClipboardPaste, Copy, Tag, Flame, BarChart3, Play, RotateCcw, WalletCards, Network, LayoutDashboard, ListChecks, Library, CalendarDays, Tags, ScanLine, Clock3, Upload, Database, TrendingUp
+  ClipboardPaste, Copy, Tag, Flame, BarChart3, Play, RotateCcw, WalletCards, Network, LayoutDashboard, ListChecks, Library, CalendarDays, Tags, ScanLine, Clock3, Upload, Database
 } from "lucide-react";
 import {
   buildRuntimeIndexes,
@@ -27,7 +27,6 @@ import { relevanceAdjustedAverageChange } from "../lib/relevance-adjusted-return
 import { buildDailyQuoteMeta, buildLiveQuoteMeta, formatQuoteClock } from "./lib/quoteTime";
 import TopicLibrary from "./components/TopicLibrary";
 import StockPickerPanel from "./components/StockPickerPanel";
-import SlowClimbPanel from "./components/SlowClimbPanel";
 
 const emptyTaxonomy = { version: "1.0", sectors: [] };
 const emptyStockMap = { version: "1.0", stocks: [] };
@@ -3017,7 +3016,6 @@ export default function Home() {
           <button className={`workspace-tab ${workspaceView === "library" ? "active" : ""}`} onClick={() => setWorkspaceView("library")}><LayoutDashboard size={16} /> 产业分类</button>
           <button type="button" className="workspace-tab topics-entry" onClick={() => setWorkspaceView("topics")}><Network size={15} /> 自定义题材库</button>
           <button type="button" className={`workspace-tab ${workspaceView === "stock-picker" ? "active" : ""}`} aria-pressed={workspaceView === "stock-picker"} onClick={() => setWorkspaceView(view => view === "stock-picker" ? "library" : "stock-picker")}><ListChecks size={16} /> 每日选股</button>
-          <button type="button" className={`workspace-tab ${workspaceView === "slow-climb" ? "active" : ""}`} aria-pressed={workspaceView === "slow-climb"} onClick={() => setWorkspaceView(view => view === "slow-climb" ? "library" : "slow-climb")}><TrendingUp size={16} /> 量价趋势</button>
         </nav>
         <div className="library-status">
           <span className={`quote-clock ${quoteStatus}`} title={quoteTimestampTitle} aria-label={quoteTimestampTitle || quoteUpdatedAt || "行情时间未知"}><Clock3 size={14} /><b>{quoteMode === "daily" ? "日线" : "实时"}</b> {quoteUpdatedAt || "行情时间未知"}</span>
@@ -3241,8 +3239,6 @@ export default function Home() {
           )}
           {workspaceView === "stock-picker" ? (
             <StockPickerPanel />
-          ) : workspaceView === "slow-climb" ? (
-            <SlowClimbPanel stocks={stockMap.stocks} />
           ) : query.trim() ? (
             <GlobalSearchPanel
               keyword={query}
