@@ -1,8 +1,10 @@
-import { mkdir, readFile, readdir, rename, writeFile } from "fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, rename, writeFile } from "fs/promises";
 import path from "path";
 import { NextResponse } from "next/server";
 import { sanitizeStockMap, validateSectorData } from "../../lib/sectorSystem";
 import { taxonomyForPersistence } from "../../lib/libraryPersistence";
+import { fileListSignature, invalidateJsonMemo, readJsonMemo, statSignature } from "../../../lib/json-store.js";
 
 export const dynamic = "force-dynamic";
 
@@ -13,20 +15,14 @@ const STOCK_NAME_MAP_PATH = path.join(DATA_DIR, "stock_name_map.json");
 const COLLECTIONS_PATH = path.join(DATA_DIR, "sector_collections.json");
 const DAILY_THEMES_DIR = path.join(DATA_DIR, "daily_themes");
 
-async function readJson(filePath, fallback) {
-  try {
-    return JSON.parse(await readFile(filePath, "utf8"));
-  } catch (error) {
-    if (error?.code === "ENOENT" && fallback !== undefined) return fallback;
-    throw error;
-  }
-}
+let cachedLibraryResponse = null;
 
 async function writeJson(filePath, data) {
   await mkdir(path.dirname(filePath), { recursive: true });
   const tempPath = `${filePath}.tmp`;
   await writeFile(tempPath, `${JSON.stringify(data, null, 2)}\n`, "utf8");
   await rename(tempPath, filePath);
+  invalidateJsonMemo(filePath);
 }
 
 async function writeDailyThemes(dailyThemes) {
@@ -37,10 +33,10 @@ async function writeDailyThemes(dailyThemes) {
   }));
 }
 
-async function readDailyThemes() {
+async function readDailyThemes(knownFiles) {
   try {
-    const files = (await readdir(DAILY_THEMES_DIR)).filter((file) => /^\d{4}-\d{2}-\d{2}\.json$/.test(file));
-    const themes = await Promise.all(files.map(async (file) => readJson(path.join(DAILY_THEMES_DIR, file))));
+    const files = knownFiles ?? (await fileListSignature(DAILY_THEMES_DIR, (file) => /^\d{4}-\d{2}-\d{2}\.json$/.test(file))).files;
+    const themes = await Promise.all(files.map((file) => readJsonMemo(path.join(DAILY_THEMES_DIR, file))));
     return themes.sort((a, b) => String(b.date).localeCompare(String(a.date)));
   } catch (error) {
     if (error?.code === "ENOENT") return [];
@@ -67,42 +63,76 @@ function pruneOrphanedThemePaths(dailyThemes, taxonomy) {
   }));
 }
 
-export async function GET() {
+async function getLibrarySnapshot() {
+  const [taxSig, mapSig, nameSig, colSig, themeDir] = await Promise.all([
+    statSignature(TAXONOMY_PATH),
+    statSignature(STOCK_MAP_PATH),
+    statSignature(STOCK_NAME_MAP_PATH),
+    statSignature(COLLECTIONS_PATH),
+    fileListSignature(DAILY_THEMES_DIR, (file) => /^\d{4}-\d{2}-\d{2}\.json$/.test(file)),
+  ]);
+  const combined = [taxSig, mapSig, nameSig, colSig, themeDir.signature].join("||");
+  if (cachedLibraryResponse?.signature === combined) {
+    return cachedLibraryResponse;
+  }
+
+  const [taxonomy, stockMap, stockNames, collections, dailyThemes] = await Promise.all([
+    readJsonMemo(TAXONOMY_PATH),
+    readJsonMemo(STOCK_MAP_PATH, { version: "1.0", stocks: [] }),
+    readJsonMemo(STOCK_NAME_MAP_PATH, { version: "1.0", names: {} }),
+    readJsonMemo(COLLECTIONS_PATH, { version: "1.0", collections: [] }),
+    readDailyThemes(themeDir.files),
+  ]);
+  const validation = validateSectorData(taxonomy, stockMap, dailyThemes);
+
+  if (!validation.ok) {
+    console.error("[sector-data] 校验失败", validation.errors);
+  }
+  if (validation.warnings.length) {
+    console.warn("[sector-data] 校验警告", validation.warnings);
+  }
+
+  const body = JSON.stringify({
+    taxonomy,
+    stockMap,
+    stockNames,
+    collections,
+    dailyThemes,
+    validation,
+    paths: {
+      taxonomy: "data/sector_taxonomy.json",
+      stockMap: "data/stock_sector_map.json",
+      collections: "data/sector_collections.json",
+      dailyThemes: "data/daily_themes/YYYY-MM-DD.json",
+    },
+  });
+  const etag = `"${createHash("sha1").update(combined).digest("hex").slice(0, 16)}"`;
+  cachedLibraryResponse = { signature: combined, etag, body };
+  return cachedLibraryResponse;
+}
+
+export async function GET(request) {
   try {
-    const [taxonomy, stockMap, stockNames, collections, dailyThemes] = await Promise.all([
-      readJson(TAXONOMY_PATH),
-      readJson(STOCK_MAP_PATH, { version: "1.0", stocks: [] }),
-      readJson(STOCK_NAME_MAP_PATH, { version: "1.0", names: {} }),
-      readJson(COLLECTIONS_PATH, { version: "1.0", collections: [] }),
-      readDailyThemes()
-    ]);
-    const validation = validateSectorData(taxonomy, stockMap, dailyThemes);
-
-    if (!validation.ok) {
-      console.error("[sector-data] 校验失败", validation.errors);
+    const snapshot = await getLibrarySnapshot();
+    const ifNoneMatch = request?.headers?.get("if-none-match");
+    const headers = {
+      ETag: snapshot.etag,
+      "Cache-Control": "no-cache",
+    };
+    if (ifNoneMatch && ifNoneMatch === snapshot.etag) {
+      return new NextResponse(null, { status: 304, headers });
     }
-    if (validation.warnings.length) {
-      console.warn("[sector-data] 校验警告", validation.warnings);
-    }
-
-    return NextResponse.json({
-      taxonomy,
-      stockMap,
-      stockNames,
-      collections,
-      dailyThemes,
-      validation,
-      paths: {
-        taxonomy: "data/sector_taxonomy.json",
-        stockMap: "data/stock_sector_map.json",
-        collections: "data/sector_collections.json",
-        dailyThemes: "data/daily_themes/YYYY-MM-DD.json"
-      }
+    return new NextResponse(snapshot.body, {
+      status: 200,
+      headers: {
+        ...headers,
+        "Content-Type": "application/json; charset=utf-8",
+      },
     });
   } catch (error) {
     return NextResponse.json(
       { error: `读取产业分类 JSON 失败：${error.message}` },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }
@@ -110,7 +140,7 @@ export async function GET() {
 export async function POST(request) {
   try {
     const payload = await request.json();
-    const persistedTaxonomy = await readJson(TAXONOMY_PATH);
+    const persistedTaxonomy = await readJsonMemo(TAXONOMY_PATH);
     if (payload?.taxonomy?.version && persistedTaxonomy?.version && payload.taxonomy.version !== persistedTaxonomy.version) {
       return NextResponse.json(
         { error: "产业分类库已在其他位置更新，请刷新页面后再保存" },
@@ -119,7 +149,7 @@ export async function POST(request) {
     }
     const taxonomy = taxonomyForPersistence(payload.taxonomy);
     const stockMap = sanitizeStockMap(payload.stockMap || payload);
-    const collections = payload.collections || await readJson(COLLECTIONS_PATH, { version: "1.0", collections: [] });
+    const collections = payload.collections || await readJsonMemo(COLLECTIONS_PATH, { version: "1.0", collections: [] });
     const dailyThemes = pruneOrphanedThemePaths(
       Array.isArray(payload.dailyThemes) ? payload.dailyThemes : await readDailyThemes(),
       taxonomy,
@@ -129,7 +159,7 @@ export async function POST(request) {
     if (!validation.ok) {
       return NextResponse.json(
         { error: "数据校验失败", validation },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -137,20 +167,21 @@ export async function POST(request) {
       writeJson(TAXONOMY_PATH, taxonomy),
       writeJson(STOCK_MAP_PATH, stockMap),
       writeJson(COLLECTIONS_PATH, collections),
-      ...(Array.isArray(payload.dailyThemes) ? [writeDailyThemes(dailyThemes)] : [])
+      writeDailyThemes(dailyThemes),
     ]);
+    cachedLibraryResponse = null;
 
     return NextResponse.json({
       ok: true,
       validation,
       taxonomy,
       dailyThemes,
-      savedAt: new Date().toISOString()
+      savedAt: new Date().toISOString(),
     });
   } catch (error) {
     return NextResponse.json(
       { error: `保存产业分类 JSON 失败：${error.message}` },
-      { status: 400 }
+      { status: 400 },
     );
   }
 }

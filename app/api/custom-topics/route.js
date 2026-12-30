@@ -1,11 +1,15 @@
-import { readFileSync, writeFileSync, renameSync, mkdirSync, copyFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync, renameSync, mkdirSync, copyFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { topicCalendar } from "../../../lib/topic-calendar.js";
+import { invalidateJsonMemo } from "../../../lib/json-store.js";
 import { validateTopics } from "../../lib/topicTree.js";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 const file = path.join(process.cwd(), "data", "custom_topics.json");
+
+let cachedGet = null;
 
 function read() {
   try {
@@ -18,9 +22,36 @@ function read() {
   }
 }
 
-export function GET() {
+export function GET(request) {
   try {
-    return Response.json(read());
+    let sig = "missing";
+    try {
+      const info = statSync(file);
+      sig = `${info.size}:${info.mtimeMs}`;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    if (!cachedGet || cachedGet.sig !== sig) {
+      const data = read();
+      const body = JSON.stringify(data);
+      const etag = `"${createHash("sha1").update(`${sig}|${data.revision}`).digest("hex").slice(0, 16)}"`;
+      cachedGet = { sig, etag, body };
+    }
+    const headers = {
+      ETag: cachedGet.etag,
+      "Cache-Control": "no-cache",
+    };
+    const ifNoneMatch = request?.headers?.get("if-none-match");
+    if (ifNoneMatch && ifNoneMatch === cachedGet.etag) {
+      return new Response(null, { status: 304, headers });
+    }
+    return new Response(cachedGet.body, {
+      status: 200,
+      headers: {
+        ...headers,
+        "Content-Type": "application/json; charset=utf-8",
+      },
+    });
   } catch (error) {
     return Response.json({ error: error.message }, { status: 500 });
   }
@@ -61,6 +92,8 @@ export async function POST(request) {
       JSON.stringify({ version: 1, revision: data.revision, topics: data.topics }),
     );
     renameSync(file + ".tmp", file);
+    cachedGet = null;
+    invalidateJsonMemo(file);
     return Response.json({ revision: data.revision });
   } catch (error) {
     return Response.json({ error: error.message }, { status: 500 });

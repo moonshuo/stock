@@ -12,6 +12,7 @@ import { CHINA_CLOSE_MINUTE, closingSnapshotStatus, currentMarketSnapshotFreshne
 import { collectReportedTotalPages } from "../../../lib/reported-total-pagination.js";
 import { isChinaAShareNonTradingDay as calendarSaysNonTradingDay } from "../../../lib/ashare-trading-calendar.js";
 import { enqueueFullMarketIntradayArchive } from "../../../lib/full-market-intraday-archive.js";
+import { invalidateJsonMemo, readJsonMemo } from "../../../lib/json-store.js";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -31,7 +32,18 @@ const HISTORICAL_QUOTE_CORRECTIONS_DIR = path.join(DATA_ROOT, "data", "historica
 const GPT_QUESTION_DIR = path.join(DATA_ROOT, "data", "gpt_questions");
 const LIVE_SNAPSHOT_TTL_MS = 60 * 1000;
 const MIN_CLASSIFIED_UNIVERSE_COVERAGE = 0.98;
+const LOCAL_PARQUET_CACHE_LIMIT = 30;
 const localParquetRowCache = new Map();
+const stockIndexMemo = new WeakMap();
+const taxonomySummaryMemo = new WeakMap();
+
+function setParquetCache(key, entry) {
+  if (localParquetRowCache.has(key)) localParquetRowCache.delete(key);
+  localParquetRowCache.set(key, entry);
+  while (localParquetRowCache.size > LOCAL_PARQUET_CACHE_LIMIT) {
+    localParquetRowCache.delete(localParquetRowCache.keys().next().value);
+  }
+}
 const localParquetReadInFlight = new Map();
 const closingSnapshotRecoveryInFlight = new Map();
 const dailyMarketTaskStorage = new AsyncLocalStorage();
@@ -184,7 +196,11 @@ async function readLocalParquetRows(parquetPath) {
   const fileInfo = await stat(parquetPath);
   const signature = `${fileInfo.size}:${fileInfo.mtimeMs}`;
   const cached = localParquetRowCache.get(parquetPath);
-  if (cached?.signature === signature) return cached.rows;
+  if (cached?.signature === signature) {
+    localParquetRowCache.delete(parquetPath);
+    localParquetRowCache.set(parquetPath, cached);
+    return cached.rows;
+  }
   const running = localParquetReadInFlight.get(parquetPath);
   if (running?.signature === signature) return running.promise;
   const promise = (async () => {
@@ -249,7 +265,7 @@ async function readLocalParquetRows(parquetPath) {
     snapshotAt: row.snapshotAt,
     changePct: (row.price - row.firstPreClose) / row.firstPreClose * 100
     })).sort((a, b) => b.changePct - a.changePct);
-    localParquetRowCache.set(parquetPath, { signature, rows });
+    setParquetCache(parquetPath, { signature, rows });
     return rows;
   })();
   localParquetReadInFlight.set(parquetPath, { signature, promise });
@@ -638,7 +654,7 @@ async function fetchTencentQuoteRows(codes, normalizedDate) {
 
 async function readStockMap() {
   try {
-    const payload = JSON.parse(await readFile(STOCK_MAP_PATH, "utf8"));
+    const payload = await readJsonMemo(STOCK_MAP_PATH, { stocks: [] });
     return payload?.stocks || [];
   } catch {
     return [];
@@ -647,7 +663,7 @@ async function readStockMap() {
 
 async function readTaxonomy() {
   try {
-    return JSON.parse(await readFile(TAXONOMY_PATH, "utf8"));
+    return await readJsonMemo(TAXONOMY_PATH, { sectors: [] });
   } catch {
     return { sectors: [] };
   }
@@ -655,7 +671,7 @@ async function readTaxonomy() {
 
 async function readStockNameMap() {
   try {
-    return JSON.parse(await readFile(STOCK_NAME_MAP_PATH, "utf8"));
+    return await readJsonMemo(STOCK_NAME_MAP_PATH, { version: "1.0", names: {} });
   } catch {
     return { version: "1.0", names: {} };
   }
@@ -806,7 +822,11 @@ async function loadDailyMarketUncached(dateValue, { localOnly = false, strictTra
   let effectiveDate = normalizedDate;
   let parquetPath = path.join(FIVE_MINUTE_DIR, effectiveDate.year, `${effectiveDate.compact}.parquet`);
   const [stocks, taxonomy, stockNames] = await Promise.all([readStockMap(), readTaxonomy(), readStockNameMap()]);
-  const stockIndex = new Map(stocks.map((stock) => [normalizeCode(stock.code), stock]));
+  let stockIndex = stockIndexMemo.get(stocks);
+  if (!stockIndex) {
+    stockIndex = new Map(stocks.map((stock) => [normalizeCode(stock.code), stock]));
+    stockIndexMemo.set(stocks, stockIndex);
+  }
   const expectedClassifiedCodes = new Set(stocks
     .filter((stock) => !isStStockName(stock.name))
     .map((stock) => normalizeCode(stock.code))
@@ -1128,6 +1148,7 @@ async function loadDailyMarketUncached(dateValue, { localOnly = false, strictTra
         `${JSON.stringify({ ...stockNames, version: "1.1", updated_at: new Date().toISOString(), names: refreshedNames }, null, 2)}\n`,
         "utf8",
       );
+      invalidateJsonMemo(STOCK_NAME_MAP_PATH);
     } catch {
       // 名称缓存写入失败不应阻断当日行情扫描。
     }
@@ -1139,13 +1160,17 @@ async function loadDailyMarketUncached(dateValue, { localOnly = false, strictTra
   // ST、*ST、S*ST、SST 及退市整理股票不参与未分类涨停询问，
   // 即使其名称来源或前序过滤发生变化，也在候选入口处再次明确排除。
   const unknownLimitUpStocks = limitUpStocks.filter((stock) => !stock.classified && !isStStockName(stock.name));
-  const taxonomySummary = (taxonomy.sectors || []).map((sector) => ({
-    primary_sector: sector.name,
-    secondary_sectors: (sector.secondary_sectors || []).map((secondary) => ({
-      name: secondary.name,
-      tertiary_sectors: secondary.tertiary_sectors || []
-    }))
-  }));
+  let taxonomySummary = taxonomySummaryMemo.get(taxonomy);
+  if (!taxonomySummary) {
+    taxonomySummary = (taxonomy.sectors || []).map((sector) => ({
+      primary_sector: sector.name,
+      secondary_sectors: (sector.secondary_sectors || []).map((secondary) => ({
+        name: secondary.name,
+        tertiary_sectors: secondary.tertiary_sectors || []
+      }))
+    }));
+    taxonomySummaryMemo.set(taxonomy, taxonomySummary);
+  }
   const gptPrompt = buildPrompt({
     date: effectiveDate.dashed,
     requestedDate: normalizedDate.dashed,
@@ -1214,6 +1239,15 @@ export async function GET(request) {
   try {
     const payload = await loadDailyMarket(searchParams.get("date"), { localOnly: searchParams.get("localOnly") === "1" });
     if (payload.error) return NextResponse.json({ error: payload.error }, { status: payload.status });
+    if (searchParams.get("fields") === "env") {
+      return NextResponse.json({
+        date: payload.date,
+        requestedDate: payload.requestedDate,
+        source: payload.source,
+        snapshot: payload.snapshot,
+        stocks: (payload.stocks || []).map((stock) => ({ code: stock.code, changePct: stock.changePct })),
+      });
+    }
     return NextResponse.json(payload);
   } catch (error) {
     return NextResponse.json(

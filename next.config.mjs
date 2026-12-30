@@ -7,6 +7,9 @@ const nextConfig = {
   outputFileTracingIncludes: {
     "/api/daily-market": ["./node_modules/duckdb/**/*"],
   },
+  outputFileTracingExcludes: {
+    "*": ["./5分钟数据/**/*", "./data/**/*", "./output/**/*", "./scripts/**/*", "./tests/**/*"],
+  },
   // 开发热更新与生产构建使用独立缓存，避免 build 覆盖正在运行的开发服务器。
   distDir: process.env.NODE_ENV === "development" ? ".next-dev" : ".next"
 };

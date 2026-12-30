@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   Search, Plus, ChevronRight, ChevronDown, Layers3, Building2, Download,
@@ -25,9 +26,9 @@ import { rankTertiaryThemesByScore, tertiaryDailyStrengthScore } from "./lib/ter
 import { sortStocksByScopeRelevance } from "./lib/relevanceSorting";
 import { relevanceAdjustedAverageChange } from "../lib/relevance-adjusted-return";
 import { buildDailyQuoteMeta, buildLiveQuoteMeta, formatQuoteClock } from "./lib/quoteTime";
-import TopicLibrary from "./components/TopicLibrary";
-import StockPickerPanel from "./components/StockPickerPanel";
-import FirstBoardPanel from "./components/FirstBoardPanel";
+const TopicLibrary = dynamic(() => import("./components/TopicLibrary"), { ssr: false });
+const StockPickerPanel = dynamic(() => import("./components/StockPickerPanel"), { ssr: false });
+const FirstBoardPanel = dynamic(() => import("./components/FirstBoardPanel"), { ssr: false });
 
 const emptyTaxonomy = { version: "1.0", sectors: [] };
 const emptyStockMap = { version: "1.0", stocks: [] };
@@ -44,6 +45,17 @@ function todayInputValue() {
 
 function normalizeCode(value = "") {
   return String(value).replace(/\D/g, "").padStart(6, "0").slice(-6);
+}
+
+async function fetchQuotesByCodes(codes) {
+  const response = await fetch("/api/quotes", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    cache: "no-store",
+    body: JSON.stringify({ codes }),
+  });
+  const payload = await response.json();
+  return { response, payload };
 }
 
 function StockName({ code, name, interactive = true }) {
@@ -330,125 +342,6 @@ function isLimitUpChange(code, changePct) {
   return value >= 9.5;
 }
 
-function buildMainlineAnalysis(taxonomy, indexes, quotes, historySnapshots = []) {
-  const rows = [];
-  for (const primary of taxonomy?.sectors || []) {
-    for (const secondary of primary.secondary_sectors || []) {
-      for (const tertiary of secondary.tertiary_sectors || []) {
-        const stocks = filterTradableStocks(indexList(indexes.tertiarySectorIndex, `${primary.name}|${secondary.name}|${tertiary}`), quotes);
-        const changePct = averageChange(stocks, quotes, { primary: primary.name, secondary: secondary.name, tertiary });
-        if (!Number.isFinite(changePct)) continue;
-        const stockCodes = uniqueByCode(stocks).map((stock) => stock.code).sort();
-        rows.push({
-          primary: primary.name,
-          secondary: secondary.name,
-          tertiary,
-          stockCount: stocks.length,
-          changePct,
-          stockCodes,
-          stockSetKey: stockCodes.join(",")
-        });
-      }
-    }
-  }
-  rows.sort((a, b) => b.changePct - a.changePct || b.stockCount - a.stockCount || a.tertiary.localeCompare(b.tertiary, "zh-CN"));
-  rows.forEach((row, index) => { row.rank = index + 1; });
-
-  const secondaryRows = [];
-  for (const primary of taxonomy?.sectors || []) {
-    for (const secondary of primary.secondary_sectors || []) {
-      const stocks = filterTradableStocks(indexList(indexes.secondarySectorIndex, `${primary.name}|${secondary.name}`), quotes);
-      const changePct = averageChange(stocks, quotes, { primary: primary.name, secondary: secondary.name });
-      if (!Number.isFinite(changePct)) continue;
-      secondaryRows.push({ primary: primary.name, secondary: secondary.name, stockCount: stocks.length, changePct });
-    }
-  }
-  secondaryRows.sort((a, b) => b.changePct - a.changePct || b.stockCount - a.stockCount || a.secondary.localeCompare(b.secondary, "zh-CN"));
-  secondaryRows.forEach((row, index) => { row.rank = index + 1; });
-
-  // 同一批股票可能被模型归到不同三级目录。仅当股票集合完全相同，
-  // 才合并为一个候选，并优先保留二级扩散更充分的目录。
-  const withMainlineSignals = rows
-    .filter((row) => row.stockCount >= 3)
-    .map((row) => {
-      const siblingTertiaries = rows.filter((item) => item.primary === row.primary && item.secondary === row.secondary && item.tertiary !== row.tertiary && item.rank <= 30);
-      const siblingSecondaries = secondaryRows.filter((item) => item.primary === row.primary && item.secondary !== row.secondary && item.rank <= 15);
-      return { ...row, siblingTertiaries, siblingSecondaries };
-    });
-  const deduplicatedByStockSet = new Map();
-  for (const row of withMainlineSignals) {
-    const existing = deduplicatedByStockSet.get(row.stockSetKey);
-    if (!existing) {
-      deduplicatedByStockSet.set(row.stockSetKey, { ...row, duplicatePaths: [] });
-      continue;
-    }
-    const currentScore = [row.siblingSecondaries.length, row.siblingTertiaries.length, row.changePct, -row.rank];
-    const existingScore = [existing.siblingSecondaries.length, existing.siblingTertiaries.length, existing.changePct, -existing.rank];
-    const firstDifference = currentScore.findIndex((value, index) => value !== existingScore[index]);
-    const shouldReplace = firstDifference >= 0 && currentScore[firstDifference] > existingScore[firstDifference];
-    const existingPath = `${existing.primary} / ${existing.secondary} / ${existing.tertiary}`;
-    const currentPath = `${row.primary} / ${row.secondary} / ${row.tertiary}`;
-    if (shouldReplace) {
-      deduplicatedByStockSet.set(row.stockSetKey, { ...row, duplicatePaths: [...existing.duplicatePaths, existingPath] });
-    } else {
-      existing.duplicatePaths.push(currentPath);
-    }
-  }
-
-  // 主线由一级板块承载；同一一级下多个二级、三级方向同时走强时，
-  // 合并为同一条主线，仅以涨幅最高的三级作为主触发。
-  const seenMainlineGroups = new Set();
-  const candidates = [...deduplicatedByStockSet.values()]
-    .sort((a, b) => a.rank - b.rank)
-    .filter((row) => {
-      const key = row.primary;
-      if (seenMainlineGroups.has(key)) return false;
-      seenMainlineGroups.add(key);
-      return true;
-    })
-    .slice(0, 3)
-    .map((row) => {
-    const { siblingTertiaries, siblingSecondaries } = row;
-    const isSmallMainline = siblingTertiaries.length > 0;
-    const isBigMainline = isSmallMainline && siblingSecondaries.length > 0;
-    const duplicateHint = row.duplicatePaths.length ? `已合并 ${row.duplicatePaths.length} 个股票集合完全相同的三级目录。` : "";
-    const primaryConfig = (taxonomy?.sectors || []).find((primary) => primary.name === row.primary);
-    const history = historySnapshots.map((snapshot) => ({
-      date: snapshot.date,
-      quotes: snapshot.quotes,
-      secondaries: (primaryConfig?.secondary_sectors || []).map((secondary) => {
-        const secondaryStocks = filterTradableStocks(indexList(indexes.secondarySectorIndex, `${row.primary}|${secondary.name}`), snapshot.quotes);
-        return {
-          name: secondary.name,
-          changePct: averageChange(secondaryStocks, snapshot.quotes, { primary: row.primary, secondary: secondary.name }),
-          stockCount: secondaryStocks.filter((stock) => Number.isFinite(snapshot.quotes?.[stock.code]?.changePct)).length,
-          tertiaries: (secondary.tertiary_sectors || []).map((tertiary) => {
-            const tertiaryStocks = filterTradableStocks(indexList(indexes.tertiarySectorIndex, `${row.primary}|${secondary.name}|${tertiary}`), snapshot.quotes);
-            return {
-              name: tertiary,
-              changePct: averageChange(tertiaryStocks, snapshot.quotes, { primary: row.primary, secondary: secondary.name, tertiary }),
-              stockCount: tertiaryStocks.filter((stock) => Number.isFinite(snapshot.quotes?.[stock.code]?.changePct)).length
-            };
-          }).filter((tertiary) => tertiary.stockCount > 0)
-        };
-      }).filter((secondary) => secondary.stockCount > 0)
-    }));
-    return {
-      ...row,
-      siblingTertiaries,
-      siblingSecondaries,
-      history,
-      status: isBigMainline ? "大主线" : isSmallMainline ? "小主线" : "未确认",
-      description: isBigMainline
-        ? `同二级有 ${siblingTertiaries.length} 个三级方向进入前30，且同一级有 ${siblingSecondaries.length} 个其他二级方向进入前15。${duplicateHint}`
-        : isSmallMainline
-          ? `同二级有 ${siblingTertiaries.length} 个其他三级方向进入全市场前30。${duplicateHint}`
-          : `暂未发现同二级的其他三级方向进入全市场前30。${duplicateHint}`
-    };
-  });
-  return { candidates, tertiaryCount: rows.length, secondaryCount: secondaryRows.length };
-}
-
 function normalizeCollections(value) {
   return {
     version: value?.version || "1.0",
@@ -577,21 +470,6 @@ export default function Home() {
   const [marketResearchProgress, setMarketResearchProgress] = useState({ completed: {} });
   const [activeMarketResearchBatch, setActiveMarketResearchBatch] = useState([]);
   const [workspaceView, setWorkspaceView] = useState("library");
-  const [backtestStartDate, setBacktestStartDate] = useState("2026-01-01");
-  const [backtestEndDate, setBacktestEndDate] = useState(todayInputValue);
-  const [backtestTopN, setBacktestTopN] = useState(10);
-  const [backtestPositionValueWan, setBacktestPositionValueWan] = useState(100);
-  const [backtestState, setBacktestState] = useState(null);
-  const [backtestDays, setBacktestDays] = useState([]);
-  const [backtestEvents, setBacktestEvents] = useState([]);
-  const [backtestRules, setBacktestRules] = useState(null);
-  const [backtestLoading, setBacktestLoading] = useState(false);
-  const [backtestComplete, setBacktestComplete] = useState(false);
-  const [backtestError, setBacktestError] = useState("");
-  const backtestAbortRef = useRef(false);
-  // A stopped request can still resolve after the next run has started.
-  // This monotonically increasing token makes those stale responses inert.
-  const backtestRunIdRef = useRef(0);
   const [validation, setValidation] = useState({ ok: true, errors: [], warnings: [] });
   const [ready, setReady] = useState(false);
   const [writable, setWritable] = useState(true);
@@ -620,7 +498,7 @@ export default function Home() {
   const [dailyScanProgress, setDailyScanProgress] = useState("");
   const [dailyScanProgressValue, setDailyScanProgressValue] = useState(0);
   const [klineStock, setKlineStock] = useState(null);
-  const [marketEnvironment, setMarketEnvironment] = useState(null);
+  const [rawMarketEnvironment, setRawMarketEnvironment] = useState(null);
   const [marketEnvironmentStatus, setMarketEnvironmentStatus] = useState("loading");
   const [marketTurnoverHistory, setMarketTurnoverHistory] = useState([]);
   const [marketTurnoverStatus, setMarketTurnoverStatus] = useState("loading");
@@ -663,7 +541,7 @@ export default function Home() {
     let cancelled = false;
     const load = async () => {
       try {
-        const response = await fetch("/api/library", { cache: "no-store" });
+        const response = await fetch("/api/library", { cache: "no-cache" });
         const payload = await response.json();
         if (!response.ok) throw new Error(payload.error || "读取产业分类 JSON 失败");
         if (cancelled) return;
@@ -715,7 +593,7 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    fetch("/api/market-research", { cache: "no-store" })
+    fetch("/api/market-research?compact=1", { cache: "no-cache" })
       .then((response) => response.json())
       .then((payload) => {
         if (!payload?.completed || typeof payload.completed !== "object") throw new Error(payload.error || "读取全市场核验进度失败");
@@ -805,7 +683,7 @@ export default function Home() {
 
   const indexes = useMemo(() => buildRuntimeIndexes(taxonomy, stockMap), [taxonomy, stockMap]);
   const lookups = useMemo(() => buildTaxonomyLookups(taxonomy), [taxonomy]);
-  const mainlineAnalysis = useMemo(() => buildMainlineAnalysis(taxonomy, indexes, quotes, mainlineHistory), [taxonomy, indexes, quotes, mainlineHistory]);
+  const marketEnvironment = useMemo(() => rawMarketEnvironment ? summarizeMarketEnvironment(rawMarketEnvironment.stocks, rawMarketEnvironment.date, indexes) : null, [rawMarketEnvironment, indexes]);
   const collection = collections.collections.find((item) => item.name === selectedCollection) || collections.collections[0];
   const collectionPrimarySet = useMemo(() => new Set(collection?.primary_sectors || []), [collection]);
   const visibleSectors = useMemo(() => {
@@ -957,8 +835,7 @@ export default function Home() {
     let cancelled = false;
     const loadQuotes = async () => {
       try {
-        const response = await fetch(`/api/quotes?codes=${encodeURIComponent(allCodes.join(","))}`, { cache: "no-store" });
-        const payload = await response.json();
+        const { payload } = await fetchQuotesByCodes(allCodes);
         if (!cancelled && payload.quotes) {
           setQuotes(payload.quotes);
           const meta = buildLiveQuoteMeta(payload);
@@ -991,10 +868,10 @@ export default function Home() {
     setMarketTurnoverMethodology("");
     (async () => {
       try {
-        const response = await fetch(`/api/daily-market?date=${encodeURIComponent(dailyScanDate)}`, { cache: "no-store", signal: controller.signal });
+        const response = await fetch(`/api/daily-market?date=${encodeURIComponent(dailyScanDate)}&fields=env`, { cache: "no-store", signal: controller.signal });
         const payload = await response.json();
         if (!response.ok) throw new Error(payload.error || "市场行情读取失败");
-        setMarketEnvironment(summarizeMarketEnvironment(payload.stocks, payload.date, indexes));
+        setRawMarketEnvironment({ date: payload.date, stocks: payload.stocks || [] });
         setMarketEnvironmentStatus("ready");
         try {
           const turnoverResponse = await fetch(`/api/market-turnover-history?end_date=${encodeURIComponent(payload.date)}&days=20`, { cache: "no-store", signal: controller.signal });
@@ -1011,14 +888,14 @@ export default function Home() {
         }
       } catch (error) {
         if (error.name === "AbortError") return;
-        setMarketEnvironment(null);
+        setRawMarketEnvironment(null);
         setMarketEnvironmentStatus("error");
         setMarketTurnoverHistory([]);
         setMarketTurnoverStatus("error");
       }
     })();
     return () => controller.abort();
-  }, [dailyScanDate, indexes, ready]);
+  }, [dailyScanDate, ready]);
 
   useEffect(() => {
     // Local intraday files can be incomplete while the market is open.  Once
@@ -1029,14 +906,9 @@ export default function Home() {
     if (!missingCodes.length) return;
     let cancelled = false;
     const fillMissingCurrentQuotes = async () => {
-      const batches = Array.from({ length: Math.ceil(missingCodes.length / 100) }, (_, index) => missingCodes.slice(index * 100, index * 100 + 100));
-      const results = await Promise.all(batches.map(async (batch) => {
-        const response = await fetch(`/api/quotes?codes=${encodeURIComponent(batch.join(","))}`, { cache: "no-store" });
-        const payload = await response.json();
-        if (!response.ok) throw new Error(payload.error || "实时行情补数失败");
-        return payload.quotes || {};
-      }));
-      if (!cancelled) setQuotes((current) => ({ ...current, ...Object.assign({}, ...results) }));
+      const { response, payload } = await fetchQuotesByCodes(missingCodes);
+      if (!response.ok) throw new Error(payload.error || "实时行情补数失败");
+      if (!cancelled) setQuotes((current) => ({ ...current, ...(payload.quotes || {}) }));
     };
     fillMissingCurrentQuotes().catch(() => {});
     return () => { cancelled = true; };
@@ -1707,8 +1579,7 @@ export default function Home() {
     let quoteNames = {};
     if (missingCodes.length) {
       try {
-        const response = await fetch(`/api/quotes?codes=${encodeURIComponent(missingCodes.join(","))}`, { cache: "no-store" });
-        const payload = await response.json();
+        const { payload } = await fetchQuotesByCodes(missingCodes);
         quoteNames = Object.fromEntries(Object.entries(payload.quotes || {}).map(([code, quote]) => [code, quote.name]));
       } catch {
         // 行情服务不可用时，仍会建立代码记录，名称可在后续行情刷新时补齐。
@@ -2656,74 +2527,6 @@ export default function Home() {
     }
   };
 
-  const resetBacktest = () => {
-    backtestAbortRef.current = true;
-    backtestRunIdRef.current += 1;
-    setBacktestLoading(false);
-    setBacktestState(null);
-    setBacktestDays([]);
-    setBacktestEvents([]);
-    setBacktestRules(null);
-    setBacktestComplete(false);
-    setBacktestError("");
-  };
-
-  const requestBacktestDay = async (state, runId) => {
-    const response = await fetch("/api/strategy-backtest", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ start_date: backtestStartDate, end_date: backtestEndDate, top_n: backtestTopN, position_value_wan: backtestPositionValueWan, state }),
-    });
-    const payload = await response.json();
-    if (!response.ok) throw new Error(payload.error || "回测服务暂时不可用。");
-    if (backtestRunIdRef.current !== runId) return null;
-    setBacktestState(payload.state || state);
-    if (payload.daily) setBacktestDays((current) => {
-      const withoutSameDate = current.filter((day) => day.date !== payload.daily.date);
-      return [...withoutSameDate, payload.daily];
-    });
-    if (payload.events?.length) setBacktestEvents((current) => {
-      const incoming = new Set(payload.events.map((event) => `${event.date}|${event.type}|${event.code}|${event.entry_date || ""}`));
-      return [...payload.events, ...current.filter((event) => !incoming.has(`${event.date}|${event.type}|${event.code}|${event.entry_date || ""}`))];
-    });
-    if (payload.rules) setBacktestRules(payload.rules);
-    setBacktestComplete(Boolean(payload.complete));
-    return payload;
-  };
-
-  const runBacktestAll = async () => {
-    if (!backtestStartDate || !backtestEndDate || backtestStartDate > backtestEndDate) {
-      setBacktestError("请先选择有效的起止日期。");
-      return;
-    }
-    backtestAbortRef.current = false;
-    const runId = backtestRunIdRef.current + 1;
-    backtestRunIdRef.current = runId;
-    setBacktestLoading(true);
-    setBacktestError("");
-    let nextState = backtestState;
-    try {
-      while (!backtestAbortRef.current && backtestRunIdRef.current === runId) {
-        const payload = await requestBacktestDay(nextState, runId);
-        if (!payload || backtestRunIdRef.current !== runId) break;
-        nextState = payload.state || nextState;
-        if (payload.complete) break;
-        // Yield to React so every completed trading day is visible immediately.
-        await new Promise((resolve) => window.setTimeout(resolve, 0));
-      }
-    } catch (error) {
-      if (backtestRunIdRef.current === runId) setBacktestError(error.message || "回测服务暂时不可用。");
-    } finally {
-      if (backtestRunIdRef.current === runId) setBacktestLoading(false);
-    }
-  };
-
-  const stopBacktest = () => {
-    backtestAbortRef.current = true;
-    backtestRunIdRef.current += 1;
-    setBacktestLoading(false);
-  };
-
   const loadMainlineReplayScores = async (startDate, endDate, finalPayload, onProgress) => {
     if (!startDate || !endDate || startDate > endDate) return;
     const dates = [];
@@ -2918,14 +2721,9 @@ export default function Home() {
         };
       }
       const fillQuoteGaps = async (missingCodes) => {
-        const batches = Array.from({ length: Math.ceil(missingCodes.length / 100) }, (_, index) => missingCodes.slice(index * 100, index * 100 + 100));
-        const results = await Promise.all(batches.map(async (batch) => {
-          const response = await fetch(`/api/quotes?codes=${encodeURIComponent(batch.join(","))}`, { cache: "no-store" });
-          const quotePayload = await response.json();
-          if (!response.ok) throw new Error(quotePayload.error || "实时行情补数失败");
-          return quotePayload.quotes || {};
-        }));
-        const supplementalQuotes = Object.assign({}, ...results);
+        const { response, payload: quotePayload } = await fetchQuotesByCodes(missingCodes);
+        if (!response.ok) throw new Error(quotePayload.error || "实时行情补数失败");
+        const supplementalQuotes = quotePayload.quotes || {};
         if (!isCurrentRequest()) return;
         if (Object.keys(supplementalQuotes).length) setQuotes((current) => ({ ...current, ...supplementalQuotes }));
         const unresolved = missingCodes.filter((code) => !supplementalQuotes[code]);
@@ -3447,117 +3245,6 @@ function TaskProgress({ label, value = null, className = "" }) {
   </div>;
 }
 
-function StrategyBacktestPanel({ startDate, endDate, topN, positionValueWan, onStartDateChange, onEndDateChange, onTopNChange, onPositionValueWanChange, state, days, events, rules, loading, complete, error, onRunAll, onStop, onReset }) {
-  const latest = days.at(-1);
-  const [showAllEvents, setShowAllEvents] = useState(false);
-  const [tradeFilter, setTradeFilter] = useState(null);
-  const filteredEvents = tradeFilter ? events.filter((event) => event.date === tradeFilter.date && event.type === tradeFilter.type) : events;
-  const displayEvents = showAllEvents ? filteredEvents : filteredEvents.slice(0, 40);
-  const selectTradeEvents = (date, type, count) => {
-    if (!count) return;
-    setShowAllEvents(false);
-    setTradeFilter((current) => current?.date === date && current?.type === type ? null : { date, type });
-  };
-  const selectedTradeLabel = tradeFilter ? `${tradeFilter.date} 当日${tradeFilter.type === "buy" ? "买入" : "卖出"}` : "最近交易";
-  const entryDateFor = (event) => event.entry_date || events
-    .filter((candidate) => candidate.type === "buy" && candidate.code === event.code && candidate.date <= event.date)
-    .sort((left, right) => String(right.date).localeCompare(String(left.date)))[0]?.date || null;
-  const exitDatesForBuy = (buy) => events
-    .filter((candidate) => candidate.type === "sell" && candidate.code === buy.code && entryDateFor(candidate) === buy.date)
-    .map((candidate) => candidate.date)
-    .sort();
-  const tradeDateLine = (event) => {
-    const entryDate = entryDateFor(event);
-    if (event.type === "sell") return `买入 ${entryDate || "--"} · 卖出 ${event.date}`;
-    const exitDates = exitDatesForBuy(event);
-    if (!exitDates.length) return `买入 ${event.date} · 尚未卖出`;
-    return `买入 ${event.date} · ${exitDates.length > 1 ? "首次卖出" : "卖出"} ${exitDates[0]}`;
-  };
-  const money = (value) => Number.isFinite(Number(value)) ? Number(value).toLocaleString("zh-CN", { maximumFractionDigits: 0 }) : "-";
-  const sellPnl = (event) => {
-    const pnl = Number(event.pnl), returnPct = Number(event.return_pct);
-    if (!Number.isFinite(pnl) || !Number.isFinite(returnPct)) return { text: "盈亏数据不可用", tone: "neutral" };
-    const positive = pnl >= 0;
-    const peakCloseReturn = Number(event.peak_close_return ?? event.max_profit);
-    const currentReturn = Number(event.current_return ?? event.return_pct);
-    const drawdownFromPeakClose = Number(event.drawdown_from_peak_close ?? event.drawdown_from_peak);
-    const profitGiveback = Number(event.profit_giveback);
-    const retention = Number(event.profit_retention_ratio);
-    const audit = [
-      Number.isFinite(peakCloseReturn) && `峰值收盘 +${peakCloseReturn.toFixed(2)}%`,
-      Number.isFinite(currentReturn) && `当前 ${currentReturn >= 0 ? "+" : ""}${currentReturn.toFixed(2)}%`,
-      Number.isFinite(drawdownFromPeakClose) && `回撤 ${drawdownFromPeakClose.toFixed(2)}%`,
-      Number.isFinite(profitGiveback) && `让利 ${profitGiveback.toFixed(2)}%`,
-      Number.isFinite(retention) && `保留 ${(retention * 100).toFixed(1)}%`,
-    ].filter(Boolean).join(" · ");
-    const pnlText = `${positive ? "盈利" : "亏损"} ${positive ? "+" : "-"}${money(Math.abs(pnl))} 元 · ${positive ? "+" : ""}${returnPct.toFixed(2)}%${audit ? ` · ${audit}` : ""}`;
-    return {
-      text: <>{pnlText}{buyScoreDetails(event)}</>,
-      tone: positive ? "up" : "down",
-    };
-  };
-  const buyScoreDetails = (event) => {
-    const details = event.entry_score_details;
-    if (!details) return null;
-    const dimensions = [
-      ["secondary_sector", "二级板块"], ["tertiary_sector", "三级方向"],
-      ["down_volume", "缩量"], ["turnover", "换手"],
-      ["upside_relative_to_tertiary", "三级超额"], ["gradual_trend", "渐进趋势"],
-    ].map(([key, label]) => ({ key, label, ...details[key] })).filter((item) => Number.isFinite(Number(item.score)));
-    const trendStage = details.trend_stage;
-    const drawdownPenalty = details.daily_drawdown_penalty;
-    return <details className="strategy-buy-score-details"><summary>查看买入时评分细节</summary><div className="strategy-buy-score-grid">{dimensions.map((item) => <div key={item.key}><span>{item.label}</span><b>{Number(item.score).toFixed(1)}</b><small>权重 {Number(item.weight).toFixed(0)}% · 贡献 {(Number(item.score) * Number(item.weight) / 100).toFixed(1)}</small></div>)}</div>{trendStage && <p>趋势阶段：<b>{trendStage.stage}</b> · 原始分 {Number(trendStage.raw_score ?? trendStage.base_score).toFixed(1)}</p>}{drawdownPenalty && <p>当日涨跌幅：<b>{Number(drawdownPenalty.target_change_pct).toFixed(2)}%</b> · 跌幅惩罚 <b>-{Number(drawdownPenalty.deduction).toFixed(2)}</b></p>}</details>;
-  };
-  return <section className="strategy-backtest" aria-labelledby="strategy-backtest-title">
-    <header className="strategy-backtest-header"><div><h2 id="strategy-backtest-title">策略回测</h2><p>自动顺序处理整个区间；每完成一个交易日，资金、买卖与评分记录会立即追加，便于逐日核验。</p></div><div className="strategy-backtest-actions"><button type="button" onClick={onReset} disabled={loading}><RotateCcw size={15} /> 重置</button>{loading ? <button type="button" className="secondary" onClick={onStop}>停止回测</button> : <button type="button" className="primary" onClick={onRunAll} disabled={complete}>{complete ? "区间已完成" : <><Play size={15} /> {days.length ? "继续自动回测" : "开始自动回测"}</>}</button>}</div></header>
-    <div className="strategy-backtest-controls"><label>起始日期<input type="date" value={startDate} max={endDate || undefined} onChange={(event) => onStartDateChange(event.target.value)} disabled={loading} /></label><label>截止日期<input type="date" value={endDate} min={startDate || undefined} onChange={(event) => onEndDateChange(event.target.value)} disabled={loading} /></label><span>退出机制 <b>利润保护 + 趋势退出</b><small>附加：评分回落退出</small></span><label>买入范围<input type="number" min="1" max="100" step="1" value={topN} onChange={(event) => onTopNChange(event.target.value === "" ? "" : Number(event.target.value))} disabled={loading} />评分前 N 名</label><label>单股仓位<input type="number" min="0.1" max="1000" step="0.1" value={positionValueWan} onChange={(event) => onPositionValueWanChange(event.target.value === "" ? "" : Number(event.target.value))} disabled={loading} />万元</label><span>初始资金 <b>10,000,000</b></span><span>当前单股 <b>{money(rules?.position_value ?? (Number.isFinite(Number(positionValueWan)) ? Number(positionValueWan) * 10_000 : null))}</b></span></div>
-    <div className="strategy-rule-note"><strong>卖出规则</strong><span>{rules?.exit_description || "选择退出模式后开始回测；买入逻辑、仓位和当日卖出后禁止回补规则保持不变。"}</span></div>
-    {error && <div className="strategy-backtest-error" role="alert">{error}</div>}
-    <div className="strategy-summary" aria-live="polite"><div><span>已处理</span><b>{days.length}</b><small>个交易日</small></div><div><span>当前权益</span><b>{money(latest?.equity ?? 10_000_000)}</b><small>元</small></div><div><span>累计收益</span><b className={Number(latest?.total_return_pct) >= 0 ? "up" : "down"}>{latest ? formatPct(latest.total_return_pct) : "-"}</b><small>收盘计价</small></div><div><span>可用现金</span><b>{money(latest?.cash ?? 10_000_000)}</b><small>元</small></div><div><span>当前持仓</span><b>{latest?.holdings_count ?? 0}</b><small>只</small></div></div>
-    <div className="strategy-backtest-grid"><section><header><h3>逐日资金与交易</h3><span>{loading ? `正在处理 ${latest?.date || "首个交易日"} 之后的交易日` : complete ? "回测完成" : latest ? `最近：${latest.date}` : "尚未开始"}</span></header>{days.length ? <div className="strategy-day-table" role="table"><div className="strategy-day-head" role="row"><span>日期</span><span>权益</span><span>收益</span><span>买入</span><span>卖出</span><span>持仓</span></div>{[...days].reverse().map((day) => <div role="row" key={day.date}><span>{day.date}</span><span>{money(day.equity)}</span><span className={Number(day.total_return_pct) >= 0 ? "up" : "down"}>{formatPct(day.total_return_pct)}</span><span><button type="button" className={`strategy-trade-count buy ${tradeFilter?.date === day.date && tradeFilter?.type === "buy" ? "active" : ""}`} aria-pressed={tradeFilter?.date === day.date && tradeFilter?.type === "buy"} title={day.buy_count ? `查看 ${day.date} 的 ${day.buy_count} 笔买入` : "当日无买入"} disabled={!day.buy_count} onClick={() => selectTradeEvents(day.date, "buy", day.buy_count)}>{day.buy_count}</button></span><span><button type="button" className={`strategy-trade-count sell ${tradeFilter?.date === day.date && tradeFilter?.type === "sell" ? "active" : ""}`} aria-pressed={tradeFilter?.date === day.date && tradeFilter?.type === "sell"} title={day.sell_count ? `查看 ${day.date} 的 ${day.sell_count} 笔卖出` : "当日无卖出"} disabled={!day.sell_count} onClick={() => selectTradeEvents(day.date, "sell", day.sell_count)}>{day.sell_count}</button></span><span>{day.holdings_count}</span></div>)}</div> : <p className="strategy-empty">设定日期后点击“开始自动回测”。系统将连续处理至截止日期。</p>}</section><section><header><h3>{selectedTradeLabel}</h3><span>{filteredEvents.length} 笔{tradeFilter && <button type="button" className="strategy-clear-filter" onClick={() => { setTradeFilter(null); setShowAllEvents(false); }}>查看全部</button>}</span></header>{displayEvents.length ? <><div className="strategy-event-list">{displayEvents.map((event, index) => { const pnl = event.type === "sell" ? sellPnl(event) : null; return <article className={event.type === "buy" ? "buy" : "sell"} key={`${event.date}-${event.type}-${event.code}-${index}`}><div><b>{event.type === "buy" ? "买入" : "卖出"}</b><strong><StockName code={event.code} name={event.name} /></strong><small className="strategy-trade-dates">{tradeDateLine(event)}</small><small>{event.primary} / {event.secondary}</small></div><div><em>{event.type === "buy" ? `#${event.rank} · 评分 ${event.score?.toFixed?.(2) ?? "-"}` : `${event.exit_reason || event.reason} · 入场评分 ${event.entry_score?.toFixed?.(2) ?? "-"}`}</em>{event.type === "buy" ? <><span>{money(event.amount)} 元</span>{buyScoreDetails(event)}</> : <><span className={`strategy-trade-pnl ${pnl.tone}`}>{pnl.text}</span><span className="strategy-trade-proceeds">入场 {event.entry_price?.toFixed?.(2) ?? "-"} · 卖出 {event.exit_price?.toFixed?.(2) ?? "-"} · 持仓 {event.holding_days ?? "-"} 日</span><span className="strategy-trade-proceeds">峰值收益 {event.max_profit?.toFixed?.(2) ?? "-"}% · 峰值回撤 {event.drawdown_from_peak?.toFixed?.(2) ?? "-"}%</span><span className="strategy-trade-proceeds">卖出回收 {money(event.proceeds)} 元</span></>}</div></article>; })}</div>{filteredEvents.length > 40 && <button type="button" className="strategy-show-all" onClick={() => setShowAllEvents((current) => !current)}>{showAllEvents ? "收起早期交易" : `查看全部 ${filteredEvents.length} 笔交易`}</button>}</> : <p className="strategy-empty">该日暂无对应交易记录。</p>}</section></div>
-  </section>;
-}
-
-function HoldingScoreChartContent({ history = [] }) {
-  const points = history.filter((item) => /^\d{4}-\d{2}-\d{2}$/.test(String(item?.date || "")) && Number.isFinite(Number(item?.score)));
-  const [selectedDate, setSelectedDate] = useState(points.at(-1)?.date);
-  if (!points.length) return <p className="score-history-chart-empty">暂无可用的持仓评分记录。</p>;
-  const width = 760, height = 210, padding = { top: 18, right: 16, bottom: 30, left: 34 }, plotWidth = width - padding.left - padding.right, plotHeight = height - padding.top - padding.bottom;
-  const plotted = points.map((item, index) => ({ ...item, x: padding.left + (points.length === 1 ? plotWidth / 2 : index / (points.length - 1) * plotWidth), scoreY: padding.top + (100 - Math.max(0, Math.min(100, Number(item.score)))) / 100 * plotHeight }));
-  const selected = points.find((item) => item.date === selectedDate) || points.at(-1);
-  const selectedIndex = points.findIndex((item) => item.date === selected.date);
-  const peak = Math.max(...points.slice(0, selectedIndex + 1).map((item) => Number(item.score)));
-  const firstDate = points[0]?.date, lastDate = points.at(-1)?.date;
-  return <><figure><svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="持仓期间逐日评分折线图">{[0, 50, 100].map((value) => { const y = padding.top + (100 - value) / 100 * plotHeight; return <g className="score-chart-grid" key={value}><line x1={padding.left} x2={width - padding.right} y1={y} y2={y} /><text x={padding.left - 6} y={y + 3}>{value}</text></g>; })}<polyline className="score-chart-score-line" points={plotted.map((point) => `${point.x},${point.scoreY}`).join(" ")} />{plotted.map((point) => <g className={`score-chart-point ${selectedDate === point.date ? "selected" : ""}`} role="button" tabIndex="0" aria-label={`${point.date}评分${Number(point.score).toFixed(1)}`} onClick={() => setSelectedDate(point.date)} onKeyDown={(event) => { if (["Enter", " "].includes(event.key)) { event.preventDefault(); setSelectedDate(point.date); } }} key={point.date}><circle cx={point.x} cy={point.scoreY} r={selectedDate === point.date ? 4.5 : 3} /></g>)}<text className="score-chart-date-label" x={padding.left} y={height - 7}>{firstDate?.slice(5)}</text><text className="score-chart-date-label" textAnchor="end" x={width - padding.right} y={height - 7}>{lastDate?.slice(5)}</text></svg></figure><div className="stock-score-selected"><time>{selected.date}</time><b>{Number(selected.score).toFixed(1)} 分</b><span>排名 #{Number.isFinite(Number(selected.rank)) ? selected.rank : "-"} · 截至该日评分峰值 {peak.toFixed(1)} · 从峰值回落 {(peak - Number(selected.score)).toFixed(1)} 分</span></div></>;
-}
-
-function HoldingScoreChartModal({ history, onClose }) {
-  const points = history.filter((item) => Number.isFinite(Number(item?.score)));
-  return <div className="modal-backdrop stock-score-chart-backdrop" onMouseDown={onClose}><section className="modal stock-score-chart-modal" role="dialog" aria-modal="true" aria-labelledby="holding-score-chart-title" onMouseDown={(event) => event.stopPropagation()}><button className="modal-close" type="button" aria-label="关闭持仓评分变化" onClick={onClose}><X size={18} /></button><header><div><h2 id="holding-score-chart-title">持仓评分趋势</h2><p>{points[0]?.date || "-"} 至 {points.at(-1)?.date || "-"}</p></div></header><HoldingScoreChartContent history={history} /></section></div>;
-}
-
-function HoldingScoreChart({ history = [] }) {
-  const [open, setOpen] = useState(false);
-  const hasHistory = history.some((item) => Number.isFinite(Number(item?.score)));
-  return <><button type="button" className="holding-score-chart-trigger" disabled={!hasHistory} onClick={() => setOpen(true)}>查看持仓评分变化</button>{open && <HoldingScoreChartModal history={history} onClose={() => setOpen(false)} />}</>;
-}
-
-function StrategyBacktestPanelV2({ startDate, endDate, topN, positionValueWan, onStartDateChange, onEndDateChange, onTopNChange, onPositionValueWanChange, state, days, events, rules, loading, complete, error, onRunAll, onStop, onReset }) {
-  const [dialog, setDialog] = useState(null);
-  const money = (value) => Number.isFinite(Number(value)) ? Number(value).toLocaleString("zh-CN", { maximumFractionDigits: 0 }) : "-";
-  const latest = days.at(-1);
-  const exitReasonLabel = { PROFIT_TRAILING_STOP: "利润保护退出", TREND_EXIT: "趋势退出", SCORE_PEAK_DRAWDOWN: "评分回落退出" };
-  const scoreDetailText = (item) => {
-    const details = item.score_details || item.entry_score_details;
-    const parts = [["二级", details?.secondary_sector], ["三级", details?.tertiary_sector], ["缩量", details?.down_volume], ["换手", details?.turnover], ["超额", details?.upside_relative_to_tertiary], ["趋势", details?.gradual_trend]]
-      .filter(([, value]) => Number.isFinite(Number(value?.score))).map(([label, value]) => `${label}${Number(value.score).toFixed(1)}×${Number(value.weight).toFixed(0)}%`);
-    return parts.join(" · ");
-  };
-  const openTrades = (date, type) => setDialog({ type, date, items: events.filter((item) => item.date === date && item.type === type) });
-  const openHoldings = () => setDialog({ type: "holding", date: latest?.date, items: state?.holdings || [] });
-  return <section className="strategy-backtest strategy-backtest-v2"><header className="strategy-backtest-header"><div><h2>策略回测</h2><p>按交易日复盘资金变化；点击交易数量或持仓数量查看明细。</p></div><div className="strategy-backtest-actions"><button type="button" onClick={onReset} disabled={loading}><RotateCcw size={15} /> 重置</button>{loading ? <button type="button" onClick={onStop}>停止</button> : <button type="button" className="primary" onClick={onRunAll} disabled={complete}><Play size={15} /> {complete ? "区间已完成" : "开始回测"}</button>}</div></header><div className="strategy-backtest-controls"><label>起始日期<input type="date" value={startDate} max={endDate || undefined} onChange={(e) => onStartDateChange(e.target.value)} disabled={loading} /></label><label>截止日期<input type="date" value={endDate} min={startDate || undefined} onChange={(e) => onEndDateChange(e.target.value)} disabled={loading} /></label><span>退出机制 <b>利润保护 + 趋势退出</b><small>附加：评分回落退出</small></span><label>买入范围<input type="number" min="1" max="100" value={topN} onChange={(e) => onTopNChange(Number(e.target.value))} disabled={loading} />评分前 N 名</label><label>单股仓位<input type="number" min="0.1" max="1000" step="0.1" value={positionValueWan} onChange={(e) => onPositionValueWanChange(Number(e.target.value))} disabled={loading} />万元</label></div>{error && <div className="strategy-backtest-error">{error}</div>}<div className="strategy-summary"><div><span>已处理</span><b>{days.length}</b><small>个交易日</small></div><div><span>当前权益</span><b>{money(latest?.equity ?? 10_000_000)}</b><small>元</small></div><div><span>累计收益</span><b className={Number(latest?.total_return_pct) >= 0 ? "up" : "down"}>{latest ? formatPct(latest.total_return_pct) : "-"}</b><small>收盘计价</small></div><button type="button" className="strategy-holdings-card" onClick={openHoldings}><span>当前持仓</span><b>{latest?.holdings_count ?? 0}</b><small>点击查看仓位与浮盈亏</small></button></div><section className="strategy-ledger"><header><div><h3>逐日资金账本</h3><p>{rules?.exit_description}</p></div><span>{latest?.date ? `最近更新 ${latest.date}` : "尚未开始"}</span></header>{days.length ? <div className="strategy-ledger-table"><div className="strategy-ledger-head"><span>交易日</span><span>权益</span><span>收益率</span><span>买入</span><span>卖出</span><span>持仓</span></div>{[...days].reverse().map((day) => <div key={day.date}><time>{day.date}</time><b>{money(day.equity)}</b><em className={Number(day.total_return_pct) >= 0 ? "up" : "down"}>{formatPct(day.total_return_pct)}</em><button disabled={!day.buy_count} onClick={() => openTrades(day.date, "buy")}>{day.buy_count || "—"}</button><button disabled={!day.sell_count} onClick={() => openTrades(day.date, "sell")}>{day.sell_count || "—"}</button><button onClick={openHoldings}>{day.holdings_count}</button></div>)}</div> : <p className="strategy-empty">设置参数后开始回测。</p>}</section>{dialog && <div className="modal-backdrop" onMouseDown={() => setDialog(null)}><section className="modal strategy-trade-dialog" role="dialog" aria-modal="true" onMouseDown={(e) => e.stopPropagation()}><button className="modal-close" type="button" onClick={() => setDialog(null)}><X size={18} /></button><header><h2>{dialog.type === "holding" ? `${dialog.date || "当前"} 持仓` : `${dialog.date} 当日${dialog.type === "buy" ? "买入" : "卖出"}`}</h2><p>{dialog.items.length} 只股票</p></header><div className="strategy-dialog-list">{dialog.items.map((item) => { const current = Number(item.last_price ?? item.entry_price), entry = Number(item.entry_price), ret = Number(item.current_return ?? item.return_pct ?? (current / entry - 1) * 100), peak = Number(item.highest_close_since_entry ?? current), peakReturn = Number.isFinite(entry) && entry > 0 && Number.isFinite(peak) ? (peak / entry - 1) * 100 : null, drawdownFromPeak = Number.isFinite(current) && Number.isFinite(peak) && peak > 0 ? (current / peak - 1) * 100 : null, realizedPeakReturn = Number(item.peak_close_return ?? item.max_profit ?? peakReturn), realizedDrawdown = Number(item.drawdown_from_peak_close ?? item.drawdown_from_peak ?? drawdownFromPeak), entryScore = Number(item.score ?? item.entry_score), scoreHistory = Array.isArray(item.score_history) ? item.score_history : [], scoreDetails = scoreDetailText(item), scoreTitle = `入场评分 ${Number.isFinite(entryScore) ? entryScore.toFixed(2) : "-"}${scoreDetails ? `：${scoreDetails}` : ""}`, exitReason = exitReasonLabel[item.exit_reason] || item.exit_reason || "卖出"; return <article key={`${item.code}-${item.entry_date || item.date}`}><div><strong><StockName code={item.code} name={item.name} /></strong><small>{item.code} · {item.primary} / {item.secondary}</small></div><div><b className={ret >= 0 ? "up" : "down"}>{ret >= 0 ? "+" : ""}{ret.toFixed(2)}%</b><small>{dialog.type === "sell" ? <>{exitReason} · 买入 {item.entry_date} · 卖出 {item.date} · 回收 {money(item.proceeds)} 元 · 当前收益 {Number.isFinite(ret) ? `${ret >= 0 ? "+" : ""}${ret.toFixed(2)}%` : "-"} · 峰值收益 {Number.isFinite(realizedPeakReturn) ? `${realizedPeakReturn >= 0 ? "+" : ""}${realizedPeakReturn.toFixed(2)}%` : "-"} · 峰值回撤 {Number.isFinite(realizedDrawdown) ? `${realizedDrawdown.toFixed(2)}%` : "-"}</> : <>入场 {entry.toFixed(2)} · 当前 {current.toFixed(2)} · 持仓 {item.holding_days || 0} 日 · 当前收益 {Number.isFinite(ret) ? `${ret >= 0 ? "+" : ""}${ret.toFixed(2)}%` : "-"} · 峰值收益 {Number.isFinite(peakReturn) ? `${peakReturn >= 0 ? "+" : ""}${peakReturn.toFixed(2)}%` : "-"} · 峰值回撤 {Number.isFinite(drawdownFromPeak) ? `${drawdownFromPeak.toFixed(2)}%` : "-"}</>}<span className="strategy-score-hint" tabIndex="0" title={scoreTitle} data-score-details={scoreTitle} aria-label={scoreTitle}>入场评分 {Number.isFinite(entryScore) ? entryScore.toFixed(2) : "-"}</span></small><HoldingScoreChart history={scoreHistory} /></div></article>; })}</div></section></div>}</section>;
-}
-
 function DailyMarketPanel({ date, cycleReplayStartDate, scan, loading, progress, progressValue = 0, onScan, onCopyPrompt, onSaveQuestion, onImportJson, onImportFile, onClassifyStock, onCopyMarketResearch, onImportMarketResearch, marketResearchPendingCount = 0, marketResearchBatchCount = 0, stockUniverse = [], stockMap = emptyStockMap, primarySectors = [], capacityCoreResults, capacityCoreLoading, onLoadCapacityCore, leaderResults, leaderLoading, onLoadLeader, systemMainline, mainlineReplayScores, systemMainlineLoading, analysisCacheClearing, onClearAnalysisCache }) {
   const topUnknown = scan?.unknownLimitUpStocks?.slice(0, 8) || [];
   // The date input may be a weekend.  Subsequent analysis must use the same
@@ -3756,22 +3443,6 @@ function GreenLimitUpSelectionModal({ result, stockMap, loading, onRetry, onPoll
   </section></div>;
 }
 
-function StockStrengthRankingsModal({ result, loading, onRetry, onClose }) {
-  const [view, setView] = useState("stable");
-  const [calendarCode, setCalendarCode] = useState("");
-  const rows = view === "stable" ? result?.stable_strong || [] : result?.emerging_strength || [];
-  const stable = view === "stable";
-  const calendarStock = rows.find((stock) => stock.code === calendarCode) || null;
-  return <div className="modal-backdrop" onMouseDown={onClose}><section className="modal sector-priority-modal stock-strength-modal" role="dialog" aria-modal="true" aria-labelledby="stock-strength-title" onMouseDown={(event) => event.stopPropagation()}>
-    <button className="modal-close" type="button" aria-label="关闭5日强势发现" onClick={onClose}><X size={18} /></button>
-    <header className="selection-modal-header"><div><h2 id="stock-strength-title">5日强势发现</h2><p>不是买入清单：用完整的最近5个交易日评分，压缩成需要人工复核的稳定强势与潜力转强候选。</p></div><div className="selection-rule-summary"><span>仅用截至当日数据</span><span>不补缺失评分</span></div></header>
-    {loading && <TaskProgress label="正在按5个交易日重跑全市场评分，并筛选稳定强势与潜力转强股票…" />}
-    {result?.error && <section className="selection-error" role="alert"><div><AlertTriangle size={20} /><div><strong>无法生成5日榜单</strong><p>{result.error}</p></div></div><button type="button" onClick={onRetry} disabled={loading}>重新尝试</button></section>}
-    {result && !result.error && <div className="stock-strength-results"><div className="selection-toolbar"><div className="selection-tabs" role="tablist" aria-label="5日榜单类型"><button type="button" role="tab" aria-selected={stable} className={stable ? "active" : ""} onClick={() => { setView("stable"); setCalendarCode(""); }}>稳定强势榜 <b>{result.stable_strong?.length || 0}</b></button><button type="button" role="tab" aria-selected={!stable} className={!stable ? "active" : ""} onClick={() => { setView("emerging"); setCalendarCode(""); }}>潜力转强榜 <b>{result.emerging_strength?.length || 0}</b></button></div><small>有效完整样本 {result.eligible_stock_count || 0} 只</small></div><p className="score-history-method">{stable ? result.methodology?.stable_strong : result.methodology?.emerging_strength}</p><p className="score-history-note">{result.methodology?.missing_data}</p><div className="stock-strength-table" role="table"><div role="row"><span>股票</span><span>最新发现分 / 排名</span><span>{stable ? "5日稳定性" : "最近2日相对最初2日"}</span><span>产业路径</span></div>{rows.map((stock) => <div role="row" key={stock.code}><span><strong><StockName code={stock.code} name={stock.name} /></strong><small>{stock.code} · 点击名称查看日K</small></span><span><b>{stock.score.toFixed(1)} 分</b><small>发现排名 #{stock.rank}{Number.isFinite(stock.source_score) ? ` · 原评分 ${stock.source_score.toFixed(1)}` : ""}</small></span>{stable ? <span><b>均排 #{stock.average_rank.toFixed(1)}</b><small>均分 {stock.average_score.toFixed(1)} · 前200 {stock.top_200_days}/5 · 波动 {stock.score_stddev.toFixed(1)}</small></span> : <span><b>评分 +{stock.recent_score_improvement.toFixed(1)}</b><small>排名改善 {stock.recent_rank_improvement.toFixed(0)} 名 · 连续确认 {stock.recent_confirmed_days}/2 日</small></span>}<span><span className="stock-strength-path-heading"><strong>{stock.secondary || "-"}</strong><button type="button" className="stock-strength-calendar-button" onClick={() => setCalendarCode(stock.code)}>5日趋势</button></span><small>{stock.primary || "-"} / {stock.tertiary || "-"} · {stock.trend_stage || "-"}</small></span></div>)}</div>{!rows.length && <p className="selection-search-empty">当前没有符合完整5日规则的股票；系统不会为了凑榜而降低阈值或使用缺失数据。</p>}<p className="score-history-note">{result.methodology?.window}</p></div>}
-    {calendarStock && <StockStrengthCalendarModal stock={calendarStock} onClose={() => setCalendarCode("")} />}
-  </section></div>;
-}
-
 // 统一日K显示函数：先展示可用的本地 20 日快照，再在后台补齐并核验更长窗口；
 // 所有入口共享相同的均线、量柱和当日指标口径。
 function DailyKlineModal({ stock, endDate, onClose }) {
@@ -3837,172 +3508,6 @@ function DailyKlineModal({ stock, endDate, onClose }) {
   const maPoints = (days) => bars.flatMap((_, index) => { const value = average(index, days); return Number.isFinite(value) ? [`${xOf(index)},${priceY(value)}`] : []; }).join(" ");
   const hydrationText = hydration?.status === "completed" ? `后台已完成：核验 ${hydration.result?.verified_days ?? 0} 日` : hydration?.status === "failed" ? `后台补充失败：${hydration.error || "可稍后重试"}` : hydration ? `后台补充中：${hydration.completed || 0}/${hydration.total || 60} 日` : "后台正在补充至 60 日并核验量额";
   return <div className="modal-backdrop stock-score-chart-backdrop" onMouseDown={onClose}><section className="modal stock-kline-modal" role="dialog" aria-modal="true" aria-labelledby="stock-kline-title" onMouseDown={(event) => event.stopPropagation()}><button className="modal-close" type="button" aria-label="关闭日K图" onClick={onClose}><X size={18} /></button><header><div><h2 id="stock-kline-title"><StockName code={stock.code} name={stock.name} /> 日K</h2><p>先展示本地最近 {bars.length || 20} 日；{hydrationText}</p></div></header>{!payload && !error && <TaskProgress label="正在读取本地日K…" />}{error && <p className="stock-kline-error" role="alert">{error}</p>}{bars.length > 0 && <><figure className="stock-kline-chart"><figcaption><span><i className="ma5" />MA5</span><span><i className="ma10" />MA10</span><span><i className="ma20" />MA20</span><small>点击K线或量柱查看当日数据</small></figcaption><svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${stock.name}日K与成交量图`}>{[0, .5, 1].map((ratio) => { const y = padding.top + ratio * (priceBottom - padding.top); const value = scaledMax - ratio * (scaledMax - scaledMin); return <g className="stock-kline-grid" key={ratio}><line x1={padding.left} x2={width - padding.right} y1={y} y2={y} /><text x={padding.left - 7} y={y + 3}>{value.toFixed(2)}</text></g>; })}<line className="stock-kline-volume-divider" x1={padding.left} x2={width - padding.right} y1={volumeTop - 10} y2={volumeTop - 10} />{bars.map((bar, index) => { const x = xOf(index), rising = bar.close >= bar.open, color = rising ? "up" : "down", bodyTop = priceY(Math.max(bar.open, bar.close)), bodyBottom = priceY(Math.min(bar.open, bar.close)), bodyHeight = Math.max(1.5, bodyBottom - bodyTop), candleWidth = Math.max(2, Math.min(9, plotWidth / bars.length * .62)), volumeHeight = bar.volume / maxVolume * (volumeBottom - volumeTop); return <g className={`stock-kline-bar ${color} ${index === selectedIndex ? "selected" : ""}`} role="button" tabIndex="0" aria-label={`${bar.date}，开${bar.open.toFixed(2)}，收${bar.close.toFixed(2)}，成交量${(bar.volume / 10_000).toFixed(1)}万`} onClick={() => setSelectedIndex(index)} onKeyDown={(event) => { if (["Enter", " "].includes(event.key)) { event.preventDefault(); setSelectedIndex(index); } }} key={bar.date}><rect className="stock-kline-selection-band" x={x - candleWidth} y={padding.top} width={candleWidth * 2} height={volumeBottom - padding.top} /><line x1={x} x2={x} y1={priceY(bar.high)} y2={priceY(bar.low)} /><rect x={x - candleWidth / 2} y={bodyTop} width={candleWidth} height={bodyHeight} /><rect className="stock-kline-volume" x={x - candleWidth / 2} y={volumeBottom - volumeHeight} width={candleWidth} height={volumeHeight} /></g>; })}<polyline className="stock-kline-ma ma5" points={maPoints(5)} /><polyline className="stock-kline-ma ma10" points={maPoints(10)} /><polyline className="stock-kline-ma ma20" points={maPoints(20)} /><text className="stock-kline-date" x={padding.left} y={height - 8}>{bars[0]?.date?.slice(5)}</text><text className="stock-kline-date" textAnchor="end" x={width - padding.right} y={height - 8}>{bars.at(-1)?.date?.slice(5)}</text></svg></figure>{selected && <div className="stock-kline-selected"><time>{selected.date}</time><b>{selected.close.toFixed(2)}</b><span>开 {selected.open.toFixed(2)} · 高 {selected.high.toFixed(2)} · 低 {selected.low.toFixed(2)} · 涨跌 {formatPct(selected.change_pct)} · 成交量 {(selected.volume / 10_000).toFixed(1)} 万</span><span>成交额 {Number.isFinite(selected.amount) ? `${(selected.amount / 100_000_000).toFixed(2)} 亿` : "-"} · 换手率 {Number.isFinite(selected.turnover_rate) ? `${selected.turnover_rate.toFixed(2)}%` : "-"} · 流通市值 {Number.isFinite(selected.free_float_market_cap) ? `${(selected.free_float_market_cap / 100_000_000).toFixed(2)} 亿` : "-"}</span></div>}</>}</section></div>;
-}
-
-function StockStrengthCalendarModal({ stock, onClose }) {
-  const historyStock = {
-    ...stock,
-    rows: stock.score_history.map((entry) => ({ ...stock, price: stock.target_price, change_pct: stock.target_change_pct, ...entry })),
-  };
-  return <StockScoreHistoryChart stock={historyStock} onClose={onClose} />;
-}
-
-function StockScoreHistoryModal({ initialEndDate, stockUniverse = [], onClose }) {
-  const [codesInput, setCodesInput] = useState("");
-  const [startDate, setStartDate] = useState(initialEndDate || "");
-  const [endDate, setEndDate] = useState(initialEndDate || "");
-  const [result, setResult] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [progress, setProgress] = useState(null);
-  const [requestedCodes, setRequestedCodes] = useState([]);
-  const [selectedCode, setSelectedCode] = useState("");
-  const runRef = useRef(0);
-  useEffect(() => () => { runRef.current += 1; }, []);
-  const loadHistory = async () => {
-    const codes = [...new Set(codesInput.split(/[\s,，;；]+/).filter(Boolean).map((value) => {
-      const digits = value.replace(/\D/g, "");
-      return digits ? digits.padStart(6, "0") : "";
-    }))];
-    if (!codes.length || codes.some((value) => !/^\d{6}$/.test(value)) || codes.length > 50) return;
-    const runId = runRef.current + 1;
-    runRef.current = runId;
-    const dates = [];
-    const cursor = new Date(`${startDate}T12:00:00Z`), end = new Date(`${endDate}T12:00:00Z`);
-    while (cursor <= end) { dates.push(cursor.toISOString().slice(0, 10)); cursor.setUTCDate(cursor.getUTCDate() + 1); }
-    setLoading(true);
-    setRequestedCodes(codes);
-    setSelectedCode("");
-    setProgress({ completed: 0, total: dates.length, currentDate: null });
-    setResult({ history: [], skipped_dates: [], unavailable_dates: [], methodology: "使用现行板块优先选股的100分公式和当日相对排名样本；不应用主板、涨停、风险/反转及高换手的买入准入过滤。仅使用当日及此前交易日数据。" });
-    for (let index = 0; index < dates.length; index += 1) {
-      const date = dates[index];
-      try {
-        const params = new URLSearchParams({ codes: codes.join(","), date });
-        const response = await fetch(`/api/stock-score-history?${params.toString()}`, { cache: "no-store" });
-        const day = await response.json();
-        if (runRef.current !== runId) return;
-        if (!response.ok) throw new Error(day.error || "当日评分暂时不可用。");
-        setResult((current) => ({ ...current,
-          history: day.status === "scored" ? [...current.history, ...(day.entries || [day.entry])] : current.history,
-          skipped_dates: day.status === "skipped" ? [...current.skipped_dates, date] : current.skipped_dates,
-          unavailable_dates: day.status === "unavailable" ? [...current.unavailable_dates, { date, reason: day.reason }] : current.unavailable_dates,
-        }));
-      } catch (error) {
-        if (runRef.current !== runId) return;
-        setResult((current) => ({ ...current, unavailable_dates: [...current.unavailable_dates, { date, reason: error?.message || "当日评分请求失败。" }] }));
-      }
-      if (runRef.current !== runId) return;
-      setProgress({ completed: index + 1, total: dates.length, currentDate: date });
-    }
-    if (runRef.current === runId) setLoading(false);
-  };
-  const scoreClass = (score) => score >= 75 ? "strong" : score >= 55 ? "steady" : "weak";
-  const stockNameByCode = new Map(stockUniverse.map((stock) => [String(stock.code), stock.name]));
-  const stockSummaries = requestedCodes.map((targetCode) => {
-    const rows = (result?.history || []).filter((row) => row.code === targetCode).sort((left, right) => left.date.localeCompare(right.date));
-    const latest = rows.at(-1);
-    return { code: targetCode, rows, latest, name: latest?.name || stockNameByCode.get(targetCode) || targetCode };
-  });
-  const selectedStock = stockSummaries.find((stock) => stock.code === selectedCode) || null;
-  return <div className="modal-backdrop" onMouseDown={onClose}><section className="modal sector-priority-modal stock-score-history-modal" role="dialog" aria-modal="true" aria-labelledby="stock-score-history-title" onMouseDown={(event) => event.stopPropagation()}>
-    <button className="modal-close" type="button" aria-label="关闭个股评分变化" onClick={onClose}><X size={18} /></button>
-    <header className="selection-modal-header"><div><h2 id="stock-score-history-title">个股评分变化</h2><p>按每个交易日收盘数据重跑当前100分评分规则。多个股票在同一交易日共用一次市场计算，评分公式与选股一致；不因涨停、风险状态、高换手或交易板块而停止评分。</p></div><div className="selection-rule-summary"><span>仅用当日及此前数据</span><span>不代表可买入</span></div></header>
-    <div className="score-history-controls"><label className="score-history-codes">股票代码<input value={codesInput} disabled={loading} onChange={(event) => setCodesInput(event.target.value)} placeholder="600637, 000001 或每行一个代码" aria-describedby="score-history-code-hint" /><small id="score-history-code-hint">支持逗号、空格或换行分隔，最多50只</small></label><label>起始日期<input type="date" value={startDate} max={endDate || undefined} disabled={loading} onChange={(event) => setStartDate(event.target.value)} /></label><label>截止日期<input type="date" value={endDate} min={startDate || undefined} disabled={loading} onChange={(event) => setEndDate(event.target.value)} /></label><button type="button" className="primary" disabled={loading || !codesInput.trim() || !startDate || !endDate} onClick={loadHistory}>{loading ? "逐日评分中…" : "运行评分"}</button></div>
-    {loading && <div className="score-history-progress" role="status" aria-live="polite"><b>已完成 {progress?.completed || 0} / {progress?.total || 0} 天</b><span>{progress?.currentDate ? `刚完成 ${progress.currentDate}，正在计算下一天…` : "正在计算第一天…"}</span></div>}
-    {result?.error && <section className="selection-error" role="alert"><div><AlertTriangle size={20} /><div><strong>无法生成评分历史</strong><p>{result.error}</p></div></div></section>}
-    {result && !result.error && <div className="score-history-results"><p className="score-history-method">{result.methodology}</p>{stockSummaries.length ? <section className="stock-score-list" aria-label="本次评分股票"><header><div><h3>本次股票</h3><p>每只股票单独查看评分曲线；计算进行中时，已完成交易日会持续累加。</p></div><span>{result.history.length} 条评分记录</span></header>{stockSummaries.map((stock) => <article key={stock.code}><div><strong>{stock.name}</strong><small>{stock.code} · 已评分 {stock.rows.length} 天</small></div>{stock.latest && <b className={scoreClass(stock.latest.score)}>{stock.latest.score.toFixed(1)}</b>}<button type="button" disabled={!stock.rows.length} onClick={() => setSelectedCode(stock.code)}>{stock.rows.length ? "查看评分" : "等待数据"}</button></article>)}</section> : <p className="selection-search-empty">{loading ? "正在等待第一天的评分结果…" : "请输入股票代码并运行评分。"}</p>}{selectedStock && <StockScoreHistoryChart key={selectedStock.code} stock={selectedStock} onClose={() => setSelectedCode("")} />}{result.unavailable_dates?.length > 0 && <p className="score-history-note">{result.unavailable_dates.length} 个交易日未输出评分：缺少完整行情、真实换手率或产业路径；没有被填充为0分。</p>}{result.skipped_dates?.length > 0 && <p className="score-history-note">已跳过 {result.skipped_dates.length} 个非交易日。</p>}</div>}
-  </section></div>;
-}
-
-function StockScoreHistoryChart({ stock, onClose }) {
-  const history = stock.rows.map((row) => ({ date: row.date, score: { mainline_rank_score: row.score } }));
-  const chart = useMemo(() => buildScoreHistoryChart(history, { width: 760, height: 210, padding: { top: 18, right: 16, bottom: 30, left: 34 } }), [history]);
-  const segments = scoreHistoryLineSegments(chart.points, "scoreY");
-  const [selectedDate, setSelectedDate] = useState(stock.rows.at(-1)?.date);
-  const selected = stock.rows.find((row) => row.date === selectedDate) || stock.rows.at(-1);
-  const firstDate = chart.points[0]?.date, lastDate = chart.points.at(-1)?.date;
-  return <div className="modal-backdrop stock-score-chart-backdrop" onMouseDown={onClose}><section className="modal stock-score-chart-modal" role="dialog" aria-modal="true" aria-labelledby="stock-score-chart-title" onMouseDown={(event) => event.stopPropagation()}><button className="modal-close" type="button" aria-label="关闭评分趋势" onClick={onClose}><X size={18} /></button><header><div><h2 id="stock-score-chart-title">{stock.name}评分趋势</h2><p>{stock.code} · {firstDate} 至 {lastDate}</p></div></header><figure><svg viewBox={`0 0 ${chart.width} ${chart.height}`} role="img" aria-label={`${stock.name}的逐日评分折线图`}>{[0, 50, 100].map((value) => { const y = chart.padding.top + (100 - value) / 100 * chart.plotHeight; return <g className="score-chart-grid" key={value}><line x1={chart.padding.left} x2={chart.width - chart.padding.right} y1={y} y2={y} /><text x={chart.padding.left - 6} y={y + 3}>{value}</text></g>; })}{segments.map((points, index) => <polyline className="score-chart-score-line" points={points.join(" ")} key={index} />)}{chart.points.map((point) => Number.isFinite(point.scoreY) && <g className={`score-chart-point ${selectedDate === point.date ? "selected" : ""}`} role="button" tabIndex="0" aria-label={`${point.date}评分${point.score.toFixed(1)}`} onClick={() => setSelectedDate(point.date)} onKeyDown={(event) => { if (["Enter", " "].includes(event.key)) { event.preventDefault(); setSelectedDate(point.date); } }} key={point.date}><circle cx={point.x} cy={point.scoreY} r={selectedDate === point.date ? 4.5 : 3} /></g>)}<text className="score-chart-date-label" x={chart.padding.left} y={chart.height - 7}>{firstDate?.slice(5)}</text><text className="score-chart-date-label" textAnchor="end" x={chart.width - chart.padding.right} y={chart.height - 7}>{lastDate?.slice(5)}</text></svg></figure>{selected && <><div className="stock-score-selected"><time>{selected.date}</time><b>{selected.score.toFixed(1)} 分</b><span>排名 #{selected.rank} · {formatPrice(selected.price)} · {formatPct(selected.change_pct)} · {selected.secondary} / {selected.tertiary} · {selected.trend_stage}</span></div><StockScoreBreakdown selected={selected} /></>}</section></div>;
-}
-
-function StockScoreBreakdown({ selected }) {
-  const detail = selected?.score_details;
-  if (!detail) return <p className="stock-score-breakdown-empty">该历史记录没有保留评分分项；重新运行评分后即可查看。</p>;
-  const dimensions = [
-    ["secondary_sector", "二级板块"], ["tertiary_sector", "三级方向"], ["down_volume", "缩量质量"],
-    ["turnover", "换手质量"], ["upside_relative_to_tertiary", "三级超额"], ["gradual_trend", "渐进趋势"],
-  ].map(([key, label]) => ({ key, label, ...detail[key] })).filter((item) => Number.isFinite(Number(item.score)) && Number.isFinite(Number(item.weight)));
-  const drawdown = Number(detail.daily_drawdown_penalty?.deduction) || 0;
-  const reversal = detail.collective_intraday_reversal || {};
-  const rawScore = Number(selected.raw_score ?? detail.trend_stage?.raw_score);
-  const afterDrawdown = Number(selected.score_after_daily_drawdown);
-  const multiplier = Number(selected.collective_intraday_reversal_multiplier ?? reversal.multiplier);
-  return <section className="stock-score-breakdown" aria-label="当日评分明细"><header><h3>当日评分明细</h3><span>六维加权后扣除当日下跌与板块风险</span></header><div className="stock-score-breakdown-grid">{dimensions.map((item) => <div key={item.key}><small>{item.label} · 权重 {Number(item.weight).toFixed(0)}%</small><b>{Number(item.score).toFixed(1)}</b><em>贡献 {(Number(item.score) * Number(item.weight) / 100).toFixed(1)} 分</em></div>)}</div><div className="stock-score-breakdown-summary"><span>六维原始分 <b>{Number.isFinite(rawScore) ? rawScore.toFixed(1) : "-"}</b></span><span>当日跌幅扣分 <b>-{drawdown.toFixed(1)}</b></span><span>板块风险系数 <b>{Number.isFinite(multiplier) ? multiplier.toFixed(3) : "-"}</b></span><span>最终评分 <b>{selected.score.toFixed(1)}</b></span></div></section>;
-}
-
-function SectorPrioritySelectionModal({ result, loading, onRetry, onClose }) {
-  const [view, setView] = useState("overall");
-  const [showAll, setShowAll] = useState(false);
-  const [selectedGroupKey, setSelectedGroupKey] = useState(null);
-  const [selectedTertiary, setSelectedTertiary] = useState("");
-  const [expandedPrimaryNames, setExpandedPrimaryNames] = useState([]);
-  const [expandedSecondaryKeys, setExpandedSecondaryKeys] = useState([]);
-  const [searchQuery, setSearchQuery] = useState("");
-  const scoreClass = (score) => score >= 75 ? "strong" : score >= 55 ? "steady" : "weak";
-  const rows = (items, limit = Infinity) => {
-    const visible = showAll ? items : items.slice(0, limit);
-    return <div className="selection-table" role="table"><div className="selection-table-head" role="row"><span>标的</span><span>所属路径</span><span>板块评分</span><span>个股评分</span><span>质量信号</span></div>{visible.map((stock) => <div className="selection-row" role="row" key={`${stock.code}|${stock.primary}|${stock.secondary}|${stock.tertiary}`}>
-      <div className="selection-stock" role="cell"><b className="selection-rank">{stock.rank}</b><div><strong><StockName code={stock.code} name={stock.name} /></strong><small>{stock.code}</small></div></div>
-      <div className="selection-path" role="cell"><span>{stock.primary}</span><b>{stock.secondary}</b><small>{stock.tertiary}</small></div>
-      <div className="selection-board-scores" role="cell"><span>二级 <b>{stock.secondary_score.toFixed(1)}</b></span><span>三级 <b>{stock.tertiary_score.toFixed(1)}</b></span></div>
-      <div className="selection-quality" role="cell"><b className={scoreClass(stock.stock_quality_score)}>{stock.stock_quality_score.toFixed(1)}</b><small>当前 100 分制</small></div>
-      <div className="selection-signals" role="cell"><span>缩量 <b>{stock.score_details.down_volume.score.toFixed(0)}</b></span><span>换手 <b>{stock.score_details.turnover.score.toFixed(0)}</b></span><span>超额 <b>{stock.score_details.upside_relative_to_tertiary.score.toFixed(0)}</b></span><span>趋势 <b>{stock.score_details.gradual_trend.score.toFixed(0)}</b></span><span>跌幅 <b>-{stock.score_details.daily_drawdown_penalty.deduction.toFixed(1)}</b></span></div>
-    </div>)}</div>;
-  };
-  const normalizedSearch = searchQuery.trim().toLocaleLowerCase("zh-CN");
-  const matchesSearch = (stock) => !normalizedSearch || [stock.code, stock.name, stock.primary, stock.secondary, stock.tertiary]
-    .some((value) => String(value || "").toLocaleLowerCase("zh-CN").includes(normalizedSearch));
-  const filteredCandidates = (result?.candidates || []).filter(matchesSearch);
-  const groups = (result?.grouped_by_secondary || []).map((group) => ({ ...group, candidates: group.candidates.filter(matchesSearch) })).filter((group) => group.candidates.length);
-  const candidateCount = filteredCandidates.length;
-  const activeGroup = groups.find((group) => `${group.primary}|${group.secondary}` === selectedGroupKey) || groups[0] || null;
-  const catalog = useMemo(() => {
-    const primaryGroups = new Map();
-    for (const group of groups) {
-      if (!primaryGroups.has(group.primary)) primaryGroups.set(group.primary, []);
-      primaryGroups.get(group.primary).push(group);
-    }
-    return Array.from(primaryGroups, ([primary, secondaryGroups]) => ({ primary, secondaryGroups }));
-  }, [groups]);
-  const activeCandidates = selectedTertiary
-    ? activeGroup?.candidates.filter((stock) => stock.tertiary === selectedTertiary) || []
-    : activeGroup?.candidates || [];
-  const toggleExpanded = (setExpanded, key) => {
-    setExpanded((current) => current.includes(key) ? current.filter((item) => item !== key) : [...current, key]);
-  };
-  const selectSecondaryGroup = (group) => {
-    const key = `${group.primary}|${group.secondary}`;
-    setSelectedGroupKey(key);
-    setSelectedTertiary("");
-    setShowAll(false);
-    setExpandedPrimaryNames((current) => current.includes(group.primary) ? current : [...current, group.primary]);
-    setExpandedSecondaryKeys((current) => current.includes(key) ? current : [...current, key]);
-  };
-  const selectTertiary = (group, tertiary) => {
-    selectSecondaryGroup(group);
-    setSelectedTertiary(tertiary);
-  };
-  const selectGroupedView = () => {
-    setView("grouped");
-    setShowAll(false);
-    if (!selectedGroupKey && groups[0]) selectSecondaryGroup(groups[0]);
-  };
-  return <div className="modal-backdrop" onMouseDown={onClose}><div className="modal sector-priority-modal" role="dialog" aria-modal="true" aria-labelledby="sector-priority-selection-title" onMouseDown={(event) => event.stopPropagation()}>
-    <button className="modal-close" type="button" aria-label="关闭选股结果" onClick={onClose}><X size={18} /></button>
-    <header className="selection-modal-header"><div><h2 id="sector-priority-selection-title">板块优先选股</h2><p>先看二级主线，再在板块内比较三级方向和个股质量。</p></div><div className="selection-rule-summary"><span>仅沪深主板</span><span>排除当日涨停</span>{result?.selection_context && <span className={result.selection_context.mode === "intraday" ? "selection-live-badge" : ""}>{result.selection_context.mode === "intraday" ? `盘中 · 截至 ${String(result.selection_context.as_of || "").slice(11, 16) || "实时"}` : "收盘快照"}</span>}</div></header>
-    {loading && <TaskProgress label="正在复用板块评分并计算 10 日个股质量…" />}
-    {result?.error && <section className="selection-error" role="alert"><div><AlertTriangle size={20} aria-hidden="true" /><div><strong>暂时无法生成完整榜单</strong><p>{result.error}</p></div></div><button type="button" onClick={onRetry} disabled={loading}>重新尝试</button></section>}
-    {result && !result.error && <><div className="selection-toolbar"><div className="selection-tabs" role="tablist" aria-label="选择选股视图"><button type="button" role="tab" aria-selected={view === "overall"} className={view === "overall" ? "active" : ""} onClick={() => { setView("overall"); setShowAll(false); }}>全市场总榜 <b>{candidateCount}</b></button><button type="button" role="tab" aria-selected={view === "grouped"} className={view === "grouped" ? "active" : ""} onClick={selectGroupedView}>按二级板块 <b>{groups.length}</b></button></div><label className="selection-stock-search"><Search size={15} aria-hidden="true" /><input value={searchQuery} onChange={(event) => { setSearchQuery(event.target.value); setShowAll(false); }} placeholder="搜索代码、名称或板块" aria-label="搜索股票、代码或所属板块" />{searchQuery && <button type="button" onClick={() => setSearchQuery("")} aria-label="清空搜索">清空</button>}</label><small>{normalizedSearch ? `匹配 ${candidateCount} 只股票` : view === "overall" ? "排序：个股综合分（高→低）" : "从左侧目录选择二级板块或三级方向"}</small></div>{result.selection_context?.mode === "intraday" && <div className="selection-intraday-note" role="status"><b>盘中动态筛选</b><span>{result.selection_context.note}</span></div>}{view === "overall" ? <section className="selection-result"><div className="selection-result-title"><strong>{normalizedSearch ? "搜索结果" : "全部候选"}</strong><span>{normalizedSearch ? "匹配代码、名称与所属板块" : "已按个股综合分排序"}</span></div>{candidateCount ? rows(filteredCandidates, 18) : <p className="selection-search-empty">没有匹配的股票或板块名称。</p>}{candidateCount > 18 && <button className="selection-show-all" type="button" onClick={() => setShowAll((value) => !value)}>{showAll ? "收起至前 18 只" : `显示全部 ${candidateCount} 只`}</button>}</section> : <section className="selection-browser"><nav className="selection-catalog" aria-label="产业板块目录"><header><span>产业板块目录</span><b>{groups.length} 组</b></header><div className="selection-catalog-list">{catalog.map(({ primary, secondaryGroups }) => { const primaryExpanded = expandedPrimaryNames.includes(primary) || Boolean(normalizedSearch); return <section className="selection-tree-primary" key={primary}><button className="selection-tree-primary-trigger" type="button" aria-expanded={primaryExpanded} onClick={() => toggleExpanded(setExpandedPrimaryNames, primary)}><span>{primary}</span>{primaryExpanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</button>{primaryExpanded && <div className="selection-tree-secondary-list">{secondaryGroups.map((group) => { const key = `${group.primary}|${group.secondary}`; const active = activeGroup && key === `${activeGroup.primary}|${activeGroup.secondary}`; const secondaryExpanded = expandedSecondaryKeys.includes(key) || Boolean(normalizedSearch); const tertiaryNames = Array.from(new Set(group.candidates.map((stock) => stock.tertiary))).filter(Boolean); return <section className={`selection-tree-secondary ${active ? "active" : ""}`} key={key}><div><button className="selection-tree-secondary-trigger" type="button" aria-expanded={secondaryExpanded} aria-label={`${secondaryExpanded ? "收起" : "展开"}${group.secondary}的三级方向`} onClick={() => toggleExpanded(setExpandedSecondaryKeys, key)}>{secondaryExpanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</button><button className="selection-tree-secondary-select" type="button" aria-pressed={active && !selectedTertiary} onClick={() => selectSecondaryGroup(group)}><strong>{group.secondary}</strong><small><b>{group.secondary_score.toFixed(1)}</b>{group.candidates.length} 只</small></button></div>{secondaryExpanded && <div className="selection-tree-tertiary-list">{tertiaryNames.map((tertiary) => { const tertiaryActive = active && selectedTertiary === tertiary; return <button className={tertiaryActive ? "active" : ""} type="button" key={tertiary} aria-pressed={tertiaryActive} onClick={() => selectTertiary(group, tertiary)}><span>{tertiary}</span></button>; })}</div>}</section>; })}</div>}</section>; })}</div></nav>{activeGroup ? <section className="selection-group-detail"><header><div><span>{activeGroup.primary}</span><h3>{selectedTertiary || activeGroup.secondary}</h3></div><div><b>{activeGroup.secondary_score.toFixed(1)}</b><small>二级板块分</small></div></header><p>{selectedTertiary ? `${activeCandidates.length} 只候选股票属于「${selectedTertiary}」三级方向。` : `${activeCandidates.length} 只符合主板、非涨停与 10 日数据条件的候选股票`}</p>{rows(activeCandidates, 12)}</section> : <p className="selection-search-empty">没有匹配的股票或板块名称。</p>}</section>}</>}
-  </div></div>;
 }
 
 function buildPrimaryPreviewGroups(scan, stockUniverse, primarySectors) {
@@ -4162,57 +3667,6 @@ function SystemMainlinePanel({ result, loading, date, scan, stockUniverse = [], 
     <div className="mainline-list">{groups.map(({ preview, items }) => <PrimaryMainlineGroup key={preview.primary} preview={preview} items={items} labels={labels} date={date} loading={loading} capacityCoreResults={capacityCoreResults} capacityCoreLoading={capacityCoreLoading} onLoadCapacityCore={onLoadCapacityCore} leaderResults={leaderResults} leaderLoading={leaderLoading} onLoadLeader={onLoadLeader} />)}</div>
     {tradePlanMode && <TradePlanModal date={date} mode={tradePlanMode} onClose={() => setTradePlanMode(null)} />}
   </section>;
-}
-
-function canGenerateIntradayPlan(date) {
-  const now = new Date();
-  const current = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-  const minuteOfDay = now.getHours() * 60 + now.getMinutes();
-  const marketDay = ![0, 6].includes(now.getDay());
-  if (date > current) return { available: false, mode: null, reason: "尚未到该日期，不能生成当日计划。" };
-  if (date < current) return { available: true, mode: "intraday", reason: "该历史交易日已结束，将使用该日完整收盘数据生成复盘版当日计划。" };
-  if (!marketDay) return { available: false, mode: null, reason: "今日不是交易日，无法生成当日可买入计划。" };
-  if (minuteOfDay < 570) return { available: false, mode: null, reason: "今日尚未开盘，暂时没有当日盘中数据可供判断。" };
-  return { available: true, mode: "intraday", reason: minuteOfDay >= 900 ? "收盘后将直接使用今日完整收盘行情生成复盘版结果。" : "仅使用截至当前时点的已发生行情生成。" };
-}
-
-function TradePlanModal({ date, mode, onClose }) {
-  const [plan, setPlan] = useState(null);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [actionFilter, setActionFilter] = useState("all");
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true); setError("");
-      const params = new URLSearchParams({ date });
-      if (mode === "intraday") params.set("mode", mode);
-    fetch(`/api/trade-plan?${params}`, { cache: "no-store" })
-      .then(async (response) => {
-        const payload = await response.json();
-        if (!response.ok) throw new Error(payload.error || "交易计划生成失败");
-        return payload;
-      })
-      .then((payload) => { if (!cancelled) setPlan(payload); })
-      .catch((requestError) => { if (!cancelled) setError(requestError.message); })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [date, mode]);
-  const actionLabels = { watch: "观察", probe_candidate: "试仓候选", entry_candidate: "进场候选", hold: "持有", add_candidate: "加仓候选", reduce: "减仓", exit: "退出", no_trade: "不交易" };
-  const actionOrder = ["entry_candidate", "probe_candidate", "hold", "add_candidate", "reduce", "exit", "watch"];
-  const allThemes = plan ? actionOrder.flatMap((action) => plan.themes.filter((theme) => theme.theme_action === action)) : [];
-  const visibleThemes = actionFilter === "all" ? allThemes : allThemes.filter((theme) => theme.theme_action === actionFilter);
-  const counts = Object.fromEntries(actionOrder.map((action) => [action, plan?.themes?.filter((theme) => theme.theme_action === action).length || 0]));
-  const intraday = mode === "intraday";
-  const preopen = mode === "preopen";
-  const closingReview = intraday && plan?.snapshot_type === "closing";
-  const title = intraday || preopen ? "当日可买入研究计划" : "下一交易日研究计划";
-  const description = intraday
-    ? (closingReview ? `使用 ${date} 的完整收盘行情生成当日复盘版结果；仅作研究结论，不构成自动下单指令。` : `仅使用截至当前快照的盘中已发生行情，计划用于 ${plan?.action_for_date || date} 的剩余交易时段；仅作研究结论，不构成自动下单指令。`)
-    : preopen
-      ? `仅使用 ${plan?.available_data_end_date || "前一交易日"} 收盘及更早数据，为 ${date} 开盘前生成研究计划；不使用 ${date} 当天及之后行情。`
-    : `基于 ${date} 收盘及以前数据生成，计划用于 ${plan?.action_for_date || "下一交易日"}；仅作研究结论，不构成自动下单指令。`;
-  const filterHint = actionFilter === "all" ? "点击上方状态，只显示对应题材。" : `当前仅显示“${actionLabels[actionFilter]}”；再次点击该状态可显示全部。`;
-  return <div className="modal-backdrop" onMouseDown={onClose}><div className="modal trade-plan-modal" role="dialog" aria-modal="true" aria-labelledby="trade-plan-title" onMouseDown={(event) => event.stopPropagation()}><button className="modal-close" type="button" aria-label="关闭交易计划" onClick={onClose}><X size={18} /></button><h2 id="trade-plan-title">{title}</h2><p className="modal-sub">{description}</p>{loading ? <TaskProgress className="trade-plan-loading" label={intraday ? "正在读取今日实时行情、主线、周期、龙头和容量中军结果，并生成今日可买入计划…" : preopen ? "正在读取前一交易日及更早数据，生成当日开盘前计划…" : "正在读取主线、周期、龙头和容量中军结果，并生成下一交易日研究计划…"} /> : error ? <div className="trade-plan-error">交易计划暂不可用：{error}</div> : <><div className="trade-plan-meta"><span>{intraday ? (closingReview ? "收盘数据" : "快照截至") : preopen ? "数据截至" : "数据截至"} <b>{plan.available_data_end || plan.available_data_end_date}</b></span><span>{intraday ? (closingReview ? "结果类型" : "适用时段") : preopen ? "适用日期" : "计划日期"} <b>{intraday ? (closingReview ? "收盘后复盘版" : "当日剩余交易时段") : plan.action_for_date}</b></span><span>仓位 <b>需用户配置</b></span></div><div className="trade-plan-summary" aria-label="按交易状态筛选">{actionOrder.map((action) => <button type="button" key={action} className={`trade-plan-count ${action} ${actionFilter === action ? "active" : ""}`} aria-pressed={actionFilter === action} title={actionFilter === action ? "再次点击显示全部状态" : `只显示${actionLabels[action]}`} onClick={() => setActionFilter((current) => current === action ? "all" : action)}><b>{counts[action]}</b><span>{actionLabels[action]}</span></button>)}</div><p className="trade-plan-filter-hint" aria-live="polite">{filterHint}</p>{visibleThemes.length ? <div className="trade-plan-list">{visibleThemes.map((theme) => <article className={`trade-plan-row ${theme.theme_action}`} key={theme.theme_key || theme.theme}><div><span className="trade-plan-action">{actionLabels[theme.theme_action]}</span><h3>{theme.theme}</h3><p>周期：{cycleStageText(theme.cycle_stage)} · 入场质量 {theme.scores?.entry_quality ?? "-"} · 持有质量 {theme.scores?.hold_quality ?? "-"} · 退出风险 {theme.scores?.exit_risk ?? "-"}</p>{theme.eligible_stocks?.length > 0 && <small>{theme.eligible_stocks.slice(0, 3).map((stock, index) => <Fragment key={stock.code}>{index > 0 && "、"}{stock.code || "------"} <StockName code={stock.code} name={stock.name} />（{stock.role === "leader" ? "龙头" : stock.role === "capacity_core" ? "容量中军" : "高弹性"}）</Fragment>)}</small>}</div><p className="trade-plan-reason">{theme.reason}</p></article>)}</div> : <div className="trade-plan-empty"><strong>{actionFilter === "all" ? (intraday || preopen ? "当前没有合格的当日买入机会" : "今天没有合格交易机会") : `没有“${actionLabels[actionFilter]}”状态的题材`}</strong><p>{actionFilter === "all" ? "没有题材满足进场、试仓、持有、加仓、减仓或退出的完整条件。当前不强行输出股票候选。" : "可点击其他状态查看，或再次点击当前状态恢复显示全部。"}</p>{actionFilter === "all" && plan.next_day_plan?.no_trade_reasons?.slice(0, 4).map((item) => <small key={item.theme}>{item.theme}：{item.reason}</small>)}</div>}</>}</div></div>;
 }
 
 function cycleStageText(stage) {

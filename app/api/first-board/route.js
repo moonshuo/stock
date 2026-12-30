@@ -2,7 +2,8 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFil
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { NextResponse } from "next/server";
-import { loadDailyMarket } from "../daily-market/route.js";
+import { loadDailyMarket, runDailyMarketTask } from "../daily-market/route.js";
+import { invalidateJsonMemo, readJsonMemo } from "../../../lib/json-store.js";
 import { topicCalendar } from "../../../lib/topic-calendar.js";
 import { normalizeCode } from "../../lib/sectorSystem.js";
 import { createNode, topicId, validateTopics } from "../../lib/topicTree.js";
@@ -17,8 +18,7 @@ const STOCK_SECTOR_MAP_PATH = path.join(ROOT, "data", "stock_sector_map.json");
 const UNCLASSIFIED_TOPIC_TITLE = "未分类题材库";
 const EXCLUDED_ROOT_TITLES = new Set(["总结位"]);
 
-let cachedSectorLookup = null;
-let cachedSectorLen = 0;
+const sectorLookupMemo = new WeakMap();
 const thsReasonCache = new Map();
 const THS_REASON_TTL_CLOSED_MS = 6 * 60 * 60 * 1000;
 const THS_REASON_TTL_LIVE_MS = 90 * 1000;
@@ -104,6 +104,7 @@ function writeCustomTopicsAtomic(topics) {
   const tmpPath = `${CUSTOM_TOPICS_PATH}.tmp`;
   writeFileSync(tmpPath, JSON.stringify(next), "utf8");
   renameSync(tmpPath, CUSTOM_TOPICS_PATH);
+  invalidateJsonMemo(CUSTOM_TOPICS_PATH);
   return next.revision;
 }
 
@@ -140,9 +141,9 @@ function findPreviousTradingDay(targetDate, calendarDays, availableDates) {
 
 async function loadSectorLookup() {
   try {
-    const raw = await readFile(STOCK_SECTOR_MAP_PATH, "utf8");
-    if (cachedSectorLookup && raw.length === cachedSectorLen) return cachedSectorLookup;
-    const payload = JSON.parse(raw);
+    const payload = await readJsonMemo(STOCK_SECTOR_MAP_PATH, { stocks: [] });
+    const cached = sectorLookupMemo.get(payload);
+    if (cached) return cached;
     const map = new Map();
     for (const stock of payload?.stocks || []) {
       const code = normalizeCode(stock.code);
@@ -155,8 +156,7 @@ async function loadSectorLookup() {
       ].filter(Boolean);
       map.set(code, parts.join(" / "));
     }
-    cachedSectorLookup = map;
-    cachedSectorLen = raw.length;
+    sectorLookupMemo.set(payload, map);
     return map;
   } catch {
     return new Map();
@@ -329,7 +329,11 @@ export async function GET(request) {
     const dateParam = (searchParams.get("date") || "").trim();
     const refresh = searchParams.get("refresh") === "1";
 
-    const availableDates = await listAvailableParquetDates(60);
+    return await runDailyMarketTask(async () => {
+    const [availableDates, cal] = await Promise.all([
+      listAvailableParquetDates(60),
+      topicCalendar().catch(() => ({ days: [] })),
+    ]);
     const requestedDate = /^\d{4}-\d{2}-\d{2}$/.test(dateParam)
       ? dateParam
       : availableDates[0] || "";
@@ -341,17 +345,30 @@ export async function GET(request) {
       return NextResponse.json({ error: todayData.error }, { status: todayData.status || 400 });
     }
 
-    const cal = await topicCalendar().catch(() => ({ days: [] }));
     const prevDate = findPreviousTradingDay(todayData.date, cal.days, availableDates);
+    const loadPrev = async () => {
+      if (!prevDate) return null;
+      let data = await loadDailyMarket(prevDate, { localOnly: true });
+      if (data?.error || !data?.limitUpStocks) {
+        data = await loadDailyMarket(prevDate, { localOnly: false });
+      }
+      return data;
+    };
+
+    const [prevData, topicsRaw, sectorLookup, reasonMap] = await Promise.all([
+      loadPrev(),
+      readJsonMemo(CUSTOM_TOPICS_PATH, { version: 1, revision: "initial", topics: [] }),
+      loadSectorLookup(),
+      fetchThsLimitUpReasons(todayData.date, {
+        forceRefresh: refresh,
+        closingConfirmed: Boolean(todayData.snapshot?.closing_confirmed),
+      }),
+    ]);
 
     let prevLimitSet = new Set();
     let prevDateUsed = prevDate;
     let prevWarning = "";
     if (prevDate) {
-      let prevData = await loadDailyMarket(prevDate, { localOnly: true });
-      if (prevData?.error || !prevData?.limitUpStocks) {
-        prevData = await loadDailyMarket(prevDate, { localOnly: false });
-      }
       if (!prevData?.error && Array.isArray(prevData?.limitUpStocks)) {
         prevLimitSet = new Set(prevData.limitUpStocks.map((s) => normalizeCode(s.code)));
         prevDateUsed = prevData.date || prevDate;
@@ -362,15 +379,8 @@ export async function GET(request) {
       prevWarning = "未找到前一交易日，当前列表暂按全部涨停展示";
     }
 
-    const topicsData = readCustomTopics();
+    const topicsData = validateTopics(topicsRaw);
     const { stockToTopics, parkedUnclassifiedSet, topicOptions } = buildTopicIndex(topicsData);
-    const [sectorLookup, reasonMap] = await Promise.all([
-      loadSectorLookup(),
-      fetchThsLimitUpReasons(todayData.date, {
-        forceRefresh: refresh,
-        closingConfirmed: Boolean(todayData.snapshot?.closing_confirmed),
-      }),
-    ]);
 
     const allLimitUps = todayData.limitUpStocks || [];
     const firstBoardRaw = [];
@@ -452,6 +462,7 @@ export async function GET(request) {
       classifiedGroups,
       unclassifiedStocks,
       continuousBoards,
+    });
     });
   } catch (error) {
     return NextResponse.json({ error: `首板展示加载失败：${error.message}` }, { status: 500 });
