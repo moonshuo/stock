@@ -585,7 +585,7 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
             type="button"
             disabled={loading || refreshing || aiClassifying}
             onClick={handleAiClassify}
-            title="使用 DeepSeek 自动提炼当日未归类首板核心题材、合并子分组并同步概念全量成分股"
+            title="每日收盘后（15:20 / 16:05）及回测时均会自动运行 AI 归类，此处仅用于随时手动补扫"
             style={{
               display: "inline-flex",
               alignItems: "center",
@@ -602,7 +602,7 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
             }}
           >
             <Sparkles size={14} />
-            {aiClassifying ? "AI 归类中…" : "AI 智能归类"}
+            {aiClassifying ? "自动补扫中…" : "手动补齐归类"}
           </button>
         </div>
       </header>

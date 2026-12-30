@@ -563,6 +563,47 @@ export default function FirstBoardBuyScore({
         </div>
       )}
 
+      {(() => {
+        const auto = subMode === "backtest" ? btPayload?.aiAutoSummary : payload?.aiAutoSummary;
+        return (
+          <>
+            {auto?.quotaWarning && (
+              <div
+                role="alert"
+                style={{
+                  padding: "10px 14px",
+                  borderRadius: 10,
+                  background: auto.quotaWarning.level === "error" ? "#fef2f2" : "#fffbeb",
+                  border: auto.quotaWarning.level === "error" ? "1px solid #fecaca" : "1px solid #fcd34d",
+                  color: auto.quotaWarning.level === "error" ? "#b91c1c" : "#92400e",
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                }}
+              >
+                ⚠ {auto.quotaWarning.message}
+              </div>
+            )}
+            {auto?.newlyClassifiedCount > 0 && (
+              <div
+                style={{
+                  padding: "8px 14px",
+                  borderRadius: 10,
+                  background: "#eef2ff",
+                  border: "1px solid #c7d2fe",
+                  color: "#3730a3",
+                  fontSize: 12.5,
+                }}
+              >
+                已自动完成 AI 题材归类 <b>{auto.newlyClassifiedCount}</b> 只未归类首板
+                {auto.syncedConceptCount > 0 ? `，同步 ${auto.syncedConceptCount} 个概念全量成分股` : ""}
+                {auto.createdRoots?.length ? `（新建题材：${auto.createdRoots.join("、")}）` : ""}
+                {auto.createdSubGroups?.length ? `（新建子分组：${auto.createdSubGroups.join("、")}）` : ""}
+              </div>
+            )}
+          </>
+        );
+      })()}
+
       {error && <div role="alert" className="fbbs-error">{error}</div>}
 
       {loading ? (
