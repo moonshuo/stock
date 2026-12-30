@@ -32,6 +32,39 @@ function fmtNum(val, digits = 2) {
   return Number.isFinite(Number(val)) ? Number(val).toFixed(digits) : "-";
 }
 
+function renderReasonTags(reasonText) {
+  const parts = String(reasonText || "")
+    .split("+")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (!parts.length) {
+    return <span style={{ color: "#94a3b8", fontSize: 12 }}>—</span>;
+  }
+  return (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 4, alignItems: "center" }}>
+      {parts.map((part, idx) => (
+        <span
+          key={`${part}-${idx}`}
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            padding: "1px 6px",
+            borderRadius: 5,
+            background: "#eff6ff",
+            border: "1px solid #bfdbfe",
+            color: "#1e40af",
+            fontSize: 11.5,
+            fontWeight: 500,
+            lineHeight: 1.45,
+          }}
+        >
+          {part}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 function boardBadgeStyle(limitType) {
   if (limitType === "20cm") return { bg: "#fef3c7", fg: "#92400e", border: "#f59e0b" };
   if (limitType === "30cm") return { bg: "#fae8ff", fg: "#86198f", border: "#d946ef" };
@@ -313,7 +346,7 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
   const matchFilter = (s) => {
     if (boardFilter !== "ALL" && s.limitType !== boardFilter) return false;
     if (!kw) return true;
-    const hay = `${s.code} ${s.name} ${s.sectorHint || ""} ${(s.topics || []).map((t) => t.topicTitle).join(" ")}`.toLowerCase();
+    const hay = `${s.code} ${s.name} ${s.limitUpReason || ""} ${s.sectorHint || ""} ${(s.topics || []).map((t) => t.topicTitle).join(" ")}`.toLowerCase();
     return hay.includes(kw);
   };
 
@@ -862,6 +895,11 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
                                         {s.name}
                                       </button>
                                       <span style={{ color: "#64748b", fontFamily: "monospace", marginLeft: 5, fontSize: 11.5 }}>{s.code}</span>
+                                      {s.limitUpReason && (
+                                        <div style={{ color: "#1e40af", fontSize: 11.5, fontWeight: 500, marginTop: 2 }}>
+                                          {s.limitUpReason}
+                                        </div>
+                                      )}
                                       {(s.matchedSubPath || s.sectorHint) && (
                                         <div style={{ color: "#94a3b8", fontSize: 11, marginTop: 1 }}>
                                           {[s.matchedSubPath, s.sectorHint].filter(Boolean).join(" · ")}
@@ -962,6 +1000,7 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
                     <thead>
                       <tr style={{ background: "#f8fafc", color: "#475569", borderBottom: "1px solid #e2e8f0", textAlign: "right" }}>
                         <th style={{ padding: "8px 12px", textAlign: "left" }}>代码 / 名称 / 操作</th>
+                        <th style={{ padding: "8px 10px", textAlign: "left" }}>异动解读</th>
                         <th style={{ padding: "8px 10px", textAlign: "left" }}>产业分类参考</th>
                         <th style={{ padding: "8px 8px", textAlign: "center" }}>板块</th>
                         <th style={{ padding: "8px 8px" }}>涨幅</th>
@@ -1040,6 +1079,9 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
                                   </span>
                                 )}
                               </div>
+                            </td>
+                            <td style={{ padding: "8px 10px", textAlign: "left", maxWidth: 290 }}>
+                              {renderReasonTags(s.limitUpReason)}
                             </td>
                             <td style={{ padding: "8px 10px", textAlign: "left", color: "#64748b", fontSize: 12 }}>
                               {s.sectorHint || "未归类"}
@@ -1129,6 +1171,12 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
                     <span>成交额 <b>{fmtNum(classifyTarget.amountYi)}</b> 亿</span>
                     {classifyTarget.sectorHint && <span>产业参考：{classifyTarget.sectorHint}</span>}
                   </div>
+                  {classifyTarget.limitUpReason && (
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: 12 }}>
+                      <span style={{ color: "#475569", fontWeight: 600 }}>异动解读：</span>
+                      {renderReasonTags(classifyTarget.limitUpReason)}
+                    </div>
+                  )}
                   {modalSector?.product_tags?.length > 0 && (
                     <div style={{ fontSize: 11.5, color: "#64748b" }}>
                       产品标签：{modalSector.product_tags.slice(0, 6).join("、")}

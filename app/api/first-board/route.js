@@ -19,6 +19,60 @@ const EXCLUDED_ROOT_TITLES = new Set(["总结位"]);
 
 let cachedSectorLookup = null;
 let cachedSectorLen = 0;
+const thsReasonCache = new Map();
+const THS_REASON_TTL_CLOSED_MS = 6 * 60 * 60 * 1000;
+const THS_REASON_TTL_LIVE_MS = 90 * 1000;
+
+async function fetchThsLimitUpReasons(dateStr, { forceRefresh = false, closingConfirmed = false } = {}) {
+  const compact = String(dateStr || "").replace(/-/g, "");
+  if (!/^\d{8}$/.test(compact)) return new Map();
+
+  const now = Date.now();
+  const cached = thsReasonCache.get(compact);
+  const ttl = closingConfirmed ? THS_REASON_TTL_CLOSED_MS : THS_REASON_TTL_LIVE_MS;
+  if (!forceRefresh && cached && now - cached.fetchedAt < ttl) {
+    return cached.map;
+  }
+
+  const map = new Map();
+  try {
+    const headers = {
+      "User-Agent":
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+      Referer: "https://data.10jqka.com.cn/datacenterph/limitup/limtupInfo.html",
+      Accept: "application/json, text/plain, */*",
+    };
+    const fields = "199112,10,9001,330323,330324,330325,9002,330329,133971,133970,1968584,3475914,9003,9004";
+    for (let page = 1; page <= 5; page += 1) {
+      const url = `https://data.10jqka.com.cn/dataapi/limit_up/limit_up_pool?page=${page}&limit=200&field=${fields}&filter=HS,GEM2STAR&date=${compact}&order_field=330324&order_type=0`;
+      const res = await fetch(url, {
+        headers,
+        cache: "no-store",
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const payload = await res.json();
+      const data = payload?.data || {};
+      const list = Array.isArray(data.info) ? data.info : [];
+      for (const item of list) {
+        const code = normalizeCode(item?.code);
+        const reason = String(item?.reason_type || "").trim();
+        if (/^\d{6}$/.test(code) && reason) {
+          map.set(code, reason);
+        }
+      }
+      const totalPages = Number(data?.page?.count || 1);
+      if (page >= totalPages || list.length === 0) break;
+    }
+    if (map.size > 0 || !cached) {
+      thsReasonCache.set(compact, { map, fetchedAt: now });
+      return map;
+    }
+    return cached.map;
+  } catch {
+    return cached?.map || new Map();
+  }
+}
 
 function readCustomTopics() {
   try {
@@ -237,7 +291,7 @@ function removeCodeFromTree(node, code) {
   return removed;
 }
 
-function formatStock(raw, sectorLookup, stockToTopics, parkedUnclassifiedSet) {
+function formatStock(raw, sectorLookup, stockToTopics, parkedUnclassifiedSet, reasonMap) {
   const code = normalizeCode(raw.code);
   const price = Number(raw.price);
   const preClose = Number(raw.preClose);
@@ -263,6 +317,7 @@ function formatStock(raw, sectorLookup, stockToTopics, parkedUnclassifiedSet) {
     limitType: raw.limitType || "10cm",
     tradeTime: raw.tradeTime || "",
     sectorHint: sectorLookup.get(code) || raw.primary_sector || "",
+    limitUpReason: reasonMap?.get(code) || "",
     topics,
     inUnclassifiedTopicNode: parkedUnclassifiedSet.has(code),
   };
@@ -309,7 +364,13 @@ export async function GET(request) {
 
     const topicsData = readCustomTopics();
     const { stockToTopics, parkedUnclassifiedSet, topicOptions } = buildTopicIndex(topicsData);
-    const sectorLookup = await loadSectorLookup();
+    const [sectorLookup, reasonMap] = await Promise.all([
+      loadSectorLookup(),
+      fetchThsLimitUpReasons(todayData.date, {
+        forceRefresh: refresh,
+        closingConfirmed: Boolean(todayData.snapshot?.closing_confirmed),
+      }),
+    ]);
 
     const allLimitUps = todayData.limitUpStocks || [];
     const firstBoardRaw = [];
@@ -320,9 +381,9 @@ export async function GET(request) {
       else firstBoardRaw.push(s);
     }
 
-    const firstBoards = firstBoardRaw.map((s) => formatStock(s, sectorLookup, stockToTopics, parkedUnclassifiedSet));
+    const firstBoards = firstBoardRaw.map((s) => formatStock(s, sectorLookup, stockToTopics, parkedUnclassifiedSet, reasonMap));
     const continuousBoards = continuousRaw
-      .map((s) => formatStock(s, sectorLookup, stockToTopics, parkedUnclassifiedSet))
+      .map((s) => formatStock(s, sectorLookup, stockToTopics, parkedUnclassifiedSet, reasonMap))
       .sort((a, b) => (b.amount || 0) - (a.amount || 0));
 
     const groupMap = new Map();
