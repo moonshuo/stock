@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Flame, RefreshCw, Search, FolderPlus, Layers, ChevronDown, ChevronRight, X, CheckCircle2, Inbox, Tag, Plus } from "lucide-react";
 import { StockDays } from "./TopicQuotes";
 import FirstBoardWatchScore from "./FirstBoardWatchScore";
+import FirstBoardBuyScore from "./FirstBoardBuyScore";
 import SectorBullBearPanel from "./SectorBullBearPanel";
 
 const NEW_TOPIC_VALUE = "__NEW_TOPIC__";
@@ -581,6 +582,7 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
               { key: "classified", label: `已归类题材 (${summary?.classifiedCount ?? 0})` },
               { key: "unclassified", label: `未分类题材库 (${summary?.unclassifiedCount ?? 0})` },
               { key: "watch-score", label: "一进二观察评分" },
+              { key: "buy-score", label: "一进二买入评分" },
               { key: "bull-bear", label: "板块多空标杆" },
             ].map((tab) => {
               const active = viewMode === tab.key;
@@ -604,7 +606,7 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
                 </button>
               );
             })}
-            {viewMode !== "watch-score" && viewMode !== "bull-bear" && (
+            {viewMode !== "watch-score" && viewMode !== "buy-score" && viewMode !== "bull-bear" && (
               <>
                 <span style={{ width: 1, height: 16, background: "#e2e8f0", margin: "0 4px" }} />
                 {["ALL", "10cm", "20cm", "30cm"].map((b) => {
@@ -697,6 +699,17 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
 
       {viewMode === "watch-score" ? (
         <FirstBoardWatchScore
+          date={date || data?.date || ""}
+          keyword={keyword}
+          selectedCode={selectedStock?.code || ""}
+          onSelectStock={setSelectedStock}
+          onOpenBullBear={(code) => {
+            setBullBearFocusCode(code);
+            setViewMode("bull-bear");
+          }}
+        />
+      ) : viewMode === "buy-score" ? (
+        <FirstBoardBuyScore
           date={date || data?.date || ""}
           keyword={keyword}
           selectedCode={selectedStock?.code || ""}
