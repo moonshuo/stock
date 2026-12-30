@@ -3005,6 +3005,7 @@ export default function Home() {
   if (!ready) return <main className="loading-screen">正在读取产业分类 JSON...</main>;
 
   if (workspaceView === "topics") return <TopicLibrary universe={stockUniverse} stocks={stockMap.stocks} onExit={() => setWorkspaceView("library")} />;
+  if (workspaceView === "first-board") return <FirstBoardPanel stocks={stockMap.stocks} onExit={() => setWorkspaceView("library")} />;
 
   return (
     <StockKlineContext.Provider value={{ openKline: setKlineStock }}>
@@ -3241,8 +3242,6 @@ export default function Home() {
           )}
           {workspaceView === "stock-picker" ? (
             <StockPickerPanel />
-          ) : workspaceView === "first-board" ? (
-            <FirstBoardPanel stocks={stockMap.stocks} />
           ) : query.trim() ? (
             <GlobalSearchPanel
               keyword={query}

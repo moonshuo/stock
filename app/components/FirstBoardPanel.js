@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { RefreshCw, Search, FolderPlus, Layers, ChevronDown, ChevronRight, X, CheckCircle2, Inbox, Tag, Plus } from "lucide-react";
+import { ArrowLeft, Flame, RefreshCw, Search, FolderPlus, Layers, ChevronDown, ChevronRight, X, CheckCircle2, Inbox, Tag, Plus } from "lucide-react";
 import { StockDays } from "./TopicQuotes";
 
 const NEW_TOPIC_VALUE = "__NEW_TOPIC__";
@@ -38,7 +38,7 @@ function boardBadgeStyle(limitType) {
   return { bg: "#fee2e2", fg: "#991b1b", border: "#f87171" };
 }
 
-export default function FirstBoardPanel({ stocks = [] }) {
+export default function FirstBoardPanel({ stocks = [], onExit }) {
   const [date, setDate] = useState("");
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -358,77 +358,127 @@ export default function FirstBoardPanel({ stocks = [] }) {
   const modalSector = classifyTarget ? stockByCode.get(classifyTarget.code) : null;
 
   return (
-    <section style={{ padding: "16px 20px 40px", display: "grid", gap: 14, maxWidth: "100%", boxSizing: "border-box" }}>
-      {/* Header & Controls */}
+    <div
+      style={{
+        height: "100dvh",
+        display: "flex",
+        flexDirection: "column",
+        overflow: "hidden",
+        background: "#f4f6fb",
+        color: "#1c2b43",
+        boxSizing: "border-box",
+      }}
+    >
+      {/* Top full-width bar (matches TopicLibrary) */}
       <header
         style={{
+          height: 54,
           background: "#fff",
-          border: "1px solid #d8e0e8",
-          borderRadius: 12,
-          padding: "14px 18px",
-          display: "grid",
+          borderBottom: "1px solid #dfe5f0",
+          padding: "0 18px",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
           gap: 12,
+          flexShrink: 0,
         }}
       >
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
-          <div>
-            <h2 style={{ margin: 0, fontSize: 19, color: "#0f172a" }}>每日首板展示 · 按题材库归类</h2>
-            <p style={{ margin: "4px 0 0", fontSize: 13, color: "#475569" }}>
-              当日涨停且前一交易日未涨停（剔除 ST/退市） · 自动按「自定义题材库」归组，未命中股票归入「未分类题材库」等待归类
-            </p>
-          </div>
-          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-            <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13 }}>
-              <span>交易日</span>
-              <input
-                type="date"
-                value={date}
-                onChange={(e) => {
-                  setDate(e.target.value);
-                  if (e.target.value) loadFirstBoards(e.target.value, false);
+        <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+          {typeof onExit === "function" && (
+            <>
+              <button
+                type="button"
+                onClick={onExit}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  padding: "6px 10px",
+                  borderRadius: 8,
+                  border: "none",
+                  background: "transparent",
+                  color: "#40526f",
+                  fontSize: 14,
+                  fontWeight: 500,
+                  cursor: "pointer",
+                  whiteSpace: "nowrap",
                 }}
-                style={{ padding: "5px 8px", borderRadius: 6, border: "1px solid #cbd5e1" }}
-              />
-            </label>
-            {(data?.availableDates || []).length > 0 && (
-              <select
-                value={data?.date || ""}
-                onChange={(e) => {
-                  setDate(e.target.value);
-                  loadFirstBoards(e.target.value, false);
-                }}
-                style={{ padding: "5px 8px", borderRadius: 6, border: "1px solid #cbd5e1", fontSize: 13 }}
               >
-                {data.availableDates.map((d) => (
-                  <option key={d} value={d}>
-                    {d}
-                  </option>
-                ))}
-              </select>
-            )}
-            <button
-              type="button"
-              disabled={loading || refreshing}
-              onClick={() => loadFirstBoards(date || data?.date || "", true)}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 6,
-                padding: "6px 12px",
-                borderRadius: 8,
-                border: "none",
-                background: refreshing ? "#94a3b8" : "#2563eb",
-                color: "#fff",
-                fontWeight: 600,
-                fontSize: 13,
-                cursor: refreshing ? "wait" : "pointer",
-              }}
-            >
-              <RefreshCw size={14} />
-              {refreshing ? "正在刷新…" : "刷新当日行情"}
-            </button>
-          </div>
+                <ArrowLeft size={16} />
+                返回分类库
+              </button>
+              <span style={{ width: 1, height: 18, background: "#dfe5f0", flexShrink: 0 }} />
+            </>
+          )}
+          <Flame size={18} color="#dc2626" style={{ flexShrink: 0 }} />
+          <strong style={{ fontSize: 16, color: "#0f172a", whiteSpace: "nowrap" }}>首板展示 · 按题材库归类</strong>
         </div>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "nowrap" }}>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, color: "#475569", whiteSpace: "nowrap" }}>
+            <span>交易日</span>
+            <input
+              type="date"
+              value={date}
+              onChange={(e) => {
+                setDate(e.target.value);
+                if (e.target.value) loadFirstBoards(e.target.value, false);
+              }}
+              style={{ padding: "5px 8px", borderRadius: 6, border: "1px solid #cbd5e1", fontSize: 13 }}
+            />
+          </label>
+          {(data?.availableDates || []).length > 0 && (
+            <select
+              value={data?.date || ""}
+              onChange={(e) => {
+                setDate(e.target.value);
+                loadFirstBoards(e.target.value, false);
+              }}
+              style={{ padding: "5px 8px", borderRadius: 6, border: "1px solid #cbd5e1", fontSize: 13 }}
+            >
+              {data.availableDates.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+          )}
+          <button
+            type="button"
+            disabled={loading || refreshing}
+            onClick={() => loadFirstBoards(date || data?.date || "", true)}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "6px 12px",
+              borderRadius: 8,
+              border: "none",
+              background: refreshing ? "#94a3b8" : "#2563eb",
+              color: "#fff",
+              fontWeight: 600,
+              fontSize: 13,
+              cursor: refreshing ? "wait" : "pointer",
+              whiteSpace: "nowrap",
+            }}
+          >
+            <RefreshCw size={14} />
+            {refreshing ? "正在刷新…" : "刷新当日行情"}
+          </button>
+        </div>
+      </header>
+
+      {/* Main full-width scrollable workspace */}
+      <section style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "16px 22px 40px", display: "grid", gap: 14, alignContent: "start", boxSizing: "border-box" }}>
+        <div
+          style={{
+            background: "#fff",
+            border: "1px solid #dfe5f0",
+            borderRadius: 12,
+            padding: "12px 16px",
+            display: "grid",
+            gap: 10,
+          }}
+        >
 
         {summary && (
           <div
@@ -556,7 +606,7 @@ export default function FirstBoardPanel({ stocks = [] }) {
             />
           </div>
         </div>
-      </header>
+        </div>
 
       {data?.warning && (
         <div style={{ padding: "10px 14px", borderRadius: 10, background: "#fffbeb", border: "1px solid #fcd34d", color: "#92400e", fontSize: 13 }}>
@@ -624,7 +674,7 @@ export default function FirstBoardPanel({ stocks = [] }) {
                 <div
                   style={{
                     display: "grid",
-                    gridTemplateColumns: "230px minmax(0, 1fr)",
+                    gridTemplateColumns: "248px minmax(0, 1fr)",
                     background: "#fff",
                     border: "1px solid #dfe5f0",
                     borderRadius: 12,
@@ -1348,6 +1398,7 @@ export default function FirstBoardPanel({ stocks = [] }) {
           </aside>
         </>
       )}
-    </section>
+      </section>
+    </div>
   );
 }
