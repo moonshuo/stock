@@ -84,8 +84,11 @@ test("统一并集池正确合并多产业与多题材并排除管理分组", ()
 test("涨跌幅板幅识别正确", () => {
   assert.equal(getLimitRatioPct("603103", "横店影视"), 10);
   assert.equal(getLimitRatioPct("300413", "芒果超媒"), 20);
+  assert.equal(getLimitRatioPct("300044", "*ST赛为"), 20);
+  assert.equal(getLimitRatioPct("688066", "*ST航图"), 20);
   assert.equal(getLimitRatioPct("688001", "华兴源创"), 20);
   assert.equal(getLimitRatioPct("000001", "*ST测试"), 5);
+  assert.equal(getLimitRatioPct("002547", "*ST春兴", [{ preClose: 10, high: 10.9, low: 9.8, close: 10.8 }]), 10);
   assert.equal(getLimitRatioPct("920001", "北证测试"), 30);
 });
 
