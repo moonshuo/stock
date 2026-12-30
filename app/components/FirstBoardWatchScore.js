@@ -12,6 +12,10 @@ import {
   LineChart,
   ArrowRight,
   ShieldCheck,
+  TrendingUp,
+  TrendingDown,
+  Layers,
+  X,
 } from "lucide-react";
 import "./firstBoardWatchScore.css";
 
@@ -33,6 +37,12 @@ const SORT_LABELS = {
 
 function fmt(val, digits = 2, suffix = "") {
   return Number.isFinite(Number(val)) ? `${Number(val).toFixed(digits)}${suffix}` : "-";
+}
+
+function fmtPct(val, digits = 2) {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return "-";
+  return `${num > 0 ? "+" : ""}${num.toFixed(digits)}%`;
 }
 
 function dimTier(val, max) {
@@ -66,7 +76,9 @@ function toPeerSelectPayload(peer) {
   return {
     code: peer.code,
     name: peer.name,
-    changePct: peer.pct,
+    changePct: peer.metrics?.pct ?? peer.pct,
+    price: peer.metrics?.close,
+    limitType: peer.metrics?.is20cm ? "20cm" : "10cm",
   };
 }
 
@@ -78,7 +90,225 @@ function unionScopeText(pool) {
   return `${shown}${more} · 并集 ${pool.poolSize ?? 0} 股 · ${pool.limitUpCount ?? 0}涨停`;
 }
 
-function ScoreCard({ item, selectedCode, onSelectStock, onOpenBullBear }) {
+function UnionBullBearModal({ target, date, onClose, onSelectStock, onOpenBullBear }) {
+  const [detail, setDetail] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!target?.code) return;
+    let cancelled = false;
+    setLoading(true);
+    setError("");
+    const params = new URLSearchParams({ code: target.code });
+    if (date) params.set("date", date);
+    fetch(`/api/sector-bull-bear?${params.toString()}`, { cache: "no-cache" })
+      .then(async (res) => {
+        const json = await res.json();
+        if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`);
+        return json;
+      })
+      .then((json) => { if (!cancelled) setDetail(json); })
+      .catch((err) => { if (!cancelled) setError(err.message || "加载并集板块多空失败"); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [target?.code, date]);
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") onClose?.();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  if (!target) return null;
+
+  const groups = detail?.groups || target.sectorPool?.groups || [];
+  const bulls = detail?.bulls || [];
+  const bears = detail?.bears || [];
+
+  return (
+    <>
+      <div className="fbws-modal-backdrop" onClick={onClose} />
+      <div className="fbws-modal" role="dialog" aria-modal="true" aria-label={`${target.name} 并集板块多空标杆`}>
+        <header className="fbws-modal-head">
+          <div className="fbws-modal-title-wrap">
+            <div className="fbws-modal-title-row">
+              <span className="fbws-modal-badge">并集板块多空</span>
+              <strong>{target.name}</strong>
+              <span className="fbws-code">{target.code}</span>
+              <span className="fbws-modal-date">{detail?.date || date || ""}</span>
+            </div>
+            <div className="fbws-modal-groups">
+              <Layers size={12} color="#64748b" />
+              {groups.length ? groups.map((g) => (
+                <span key={g.key} className={`fbws-modal-gpill ${g.type === "topic" ? "is-topic" : ""}`}>
+                  {g.type === "topic" ? "题材" : "产业"} · {g.label}
+                </span>
+              )) : <span className="fbws-muted">暂无板块/题材归属</span>}
+            </div>
+          </div>
+
+          <div className="fbws-modal-actions">
+            {typeof onOpenBullBear === "function" && (
+              <button
+                type="button"
+                className="fbws-modal-open-btn"
+                onClick={() => {
+                  onClose?.();
+                  onOpenBullBear(target.code);
+                }}
+              >
+                全屏多空页打开 <ArrowRight size={12} />
+              </button>
+            )}
+            <button type="button" className="fbws-modal-close" onClick={onClose} aria-label="关闭弹窗">
+              <X size={16} />
+            </button>
+          </div>
+        </header>
+
+        {detail && (
+          <div className="fbws-modal-stats">
+            <span>并集池 <b>{detail.poolSize}</b> 股</span>
+            <span>涨停 <b className="fbws-up">{detail.limitUpCount}</b></span>
+            <span>跌停/炸板 <b className="fbws-down">{detail.limitDownCount} / {detail.brokenBoardCount}</b></span>
+            <span>多头标杆 <b className="fbws-up">{detail.bullCount}</b> 只</span>
+            <span>空头标杆 <b className="fbws-down">{detail.bearCount}</b> 只</span>
+            <span className="fbws-modal-tip">点击任意股票可直接在右侧展开日 K 线</span>
+          </div>
+        )}
+
+        <div className="fbws-modal-body">
+          {loading ? (
+            <div className="fbws-empty">正在加载 {target.name} 所属并集板块的最大多头与最大空头…</div>
+          ) : error ? (
+            <div role="alert" style={{ padding: 14, borderRadius: 10, background: "#fef2f2", border: "1px solid #fecaca", color: "#b91c1c", fontSize: 13 }}>
+              {error}
+            </div>
+          ) : (
+            <div className="fbws-modal-cols">
+              <section className="fbws-modal-col">
+                <div className="fbws-modal-col-head is-bull">
+                  <TrendingUp size={14} />
+                  <strong>板块最大多头榜</strong>
+                  <span>{bulls.length} 只</span>
+                </div>
+                {bulls.length === 0 ? (
+                  <div className="fbws-modal-empty">当前并集池暂无达到入选门槛的多头标杆。</div>
+                ) : (
+                  <div className="fbws-modal-list">
+                    {bulls.map((b) => (
+                      <div key={b.code} className="fbws-modal-item is-bull">
+                        <div className={`fbws-modal-score is-bull ${b.totalScore >= 75 ? "is-core" : ""}`}>
+                          <b>{b.totalScore}</b>
+                          <span>{b.tier}</span>
+                        </div>
+                        <div className="fbws-modal-item-main">
+                          <div className="fbws-modal-item-top">
+                            <button
+                              type="button"
+                              className="fbws-modal-name"
+                              onClick={() => onSelectStock?.(toPeerSelectPayload(b))}
+                            >
+                              {b.name}
+                              <LineChart size={12} />
+                            </button>
+                            <span className="fbws-code">{b.code}</span>
+                            <span className={`fbws-modal-pct ${(b.metrics?.pct ?? 0) >= 0 ? "fbws-up" : "fbws-down"}`}>
+                              {fmtPct(b.metrics?.pct)}
+                            </span>
+                            <span className="fbws-modal-kv">
+                              {b.metrics?.isOneWordUp ? "一字板" : b.metrics?.sealTimeStr ? `${b.metrics.sealTimeStr.slice(0, 5)}上板` : "未封板"}
+                            </span>
+                            {b.metrics?.todayConsecutiveLimitUps > 1 && (
+                              <span className="fbws-modal-kv is-bull">{b.metrics.todayConsecutiveLimitUps}连板</span>
+                            )}
+                            <span className="fbws-modal-kv">额 {fmt(b.metrics?.amountYi, 1, "亿")}</span>
+                          </div>
+                          <div className="fbws-modal-item-tags">
+                            {b.tags?.map((t) => (
+                              <span key={t} className="fbws-mtag is-bull">{t}</span>
+                            ))}
+                            {b.matchedGroups?.slice(0, 2).map((g) => (
+                              <span key={g.key} className="fbws-mtag">
+                                {g.type === "topic" ? "题" : "产"}·{g.label}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              <section className="fbws-modal-col">
+                <div className="fbws-modal-col-head is-bear">
+                  <TrendingDown size={14} />
+                  <strong>板块最大空头榜</strong>
+                  <span>{bears.length} 只</span>
+                </div>
+                {bears.length === 0 ? (
+                  <div className="fbws-modal-empty is-safe">
+                    <ShieldCheck size={14} /> 无显著空头压制（注意：昨日若为强一致无空头，次日易遭兑现）
+                  </div>
+                ) : (
+                  <div className="fbws-modal-list">
+                    {bears.map((b) => (
+                      <div key={b.code} className="fbws-modal-item is-bear">
+                        <div className={`fbws-modal-score is-bear ${b.totalScore >= 75 ? "is-core" : ""}`}>
+                          <b>{b.totalScore}</b>
+                          <span>{b.tier}</span>
+                        </div>
+                        <div className="fbws-modal-item-main">
+                          <div className="fbws-modal-item-top">
+                            <button
+                              type="button"
+                              className="fbws-modal-name"
+                              onClick={() => onSelectStock?.(toPeerSelectPayload(b))}
+                            >
+                              {b.name}
+                              <LineChart size={12} />
+                            </button>
+                            <span className="fbws-code">{b.code}</span>
+                            <span className={`fbws-modal-pct ${(b.metrics?.pct ?? 0) >= 0 ? "fbws-up" : "fbws-down"}`}>
+                              {fmtPct(b.metrics?.pct)}
+                            </span>
+                            <span className="fbws-modal-kv is-bear">回落 {fmt(b.metrics?.drawdownFromHigh, 1, "%")}</span>
+                            {b.metrics?.prevConsecutiveLimitUps > 1 && (
+                              <span className="fbws-modal-kv">前{b.metrics.prevConsecutiveLimitUps}板</span>
+                            )}
+                            {Number.isFinite(b.metrics?.volRatio5) && (
+                              <span className="fbws-modal-kv">量比 {fmt(b.metrics.volRatio5, 2, "x")}</span>
+                            )}
+                          </div>
+                          <div className="fbws-modal-item-tags">
+                            {b.tags?.map((t) => (
+                              <span key={t} className="fbws-mtag is-bear">{t}</span>
+                            ))}
+                            {b.matchedGroups?.slice(0, 2).map((g) => (
+                              <span key={g.key} className="fbws-mtag">
+                                {g.type === "topic" ? "题" : "产"}·{g.label}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
+
+function ScoreCard({ item, selectedCode, onSelectStock, onOpenModal }) {
   const isA = item.grade === "A";
   const isB = item.grade === "B";
   const gradeCls = isA ? "is-a" : isB ? "is-b" : "is-c";
@@ -86,8 +316,8 @@ function ScoreCard({ item, selectedCode, onSelectStock, onOpenBullBear }) {
   const isSelected = selectedCode && selectedCode === item.code;
   const sectorLabel = item.dimensions?.sector?.label;
   const pool = item.sectorPool || null;
-  const topBull = pool?.topBulls?.[0] || null;
-  const topBear = pool?.topBears?.[0] || null;
+  const topBulls = (pool?.topBulls || []).slice(0, 2);
+  const topBears = (pool?.topBears || []).slice(0, 2);
 
   return (
     <article className={`fbws-card ${isSelected ? "is-selected" : ""}`}>
@@ -175,52 +405,56 @@ function ScoreCard({ item, selectedCode, onSelectStock, onOpenBullBear }) {
             <span className="fbws-pool-scope" title={pool.groups?.map((g) => g.label).join(" + ")}>
               {unionScopeText(pool)}
             </span>
-            {typeof onOpenBullBear === "function" && (
-              <button
-                type="button"
-                className="fbws-pool-link"
-                onClick={() => onOpenBullBear(item.code)}
-              >
-                完整多空 <ArrowRight size={11} />
-              </button>
-            )}
+            <button
+              type="button"
+              className="fbws-pool-link"
+              onClick={() => onOpenModal?.(item)}
+            >
+              多空弹窗 <ArrowRight size={11} />
+            </button>
           </div>
           <div className="fbws-pool-chips">
-            {topBull ? (
+            {topBulls.length ? topBulls.map((b, idx) => (
               <button
+                key={`bull-${b.code}`}
                 type="button"
                 className="fbws-bb-chip is-bull"
-                onClick={() => onSelectStock?.(toPeerSelectPayload(topBull))}
-                title={`点击查看 ${topBull.name} 日 K 线`}
+                onClick={() => onSelectStock?.(toPeerSelectPayload(b))}
+                title={`点击查看 ${b.name} 日 K 线`}
               >
                 <span className="fbws-bb-role">多</span>
-                <b>{topBull.name}</b>
-                <span className="fbws-bb-score">{topBull.score}分</span>
-                {topBull.sealTime ? (
-                  <span className="fbws-bb-meta">{topBull.sealTime.slice(0, 5)}</span>
-                ) : Number.isFinite(topBull.pct) ? (
-                  <span className="fbws-bb-meta">+{topBull.pct.toFixed(1)}%</span>
+                <b>{b.name}</b>
+                <span className="fbws-bb-score">{b.score}分</span>
+                {b.sealTime ? (
+                  <span className="fbws-bb-meta">{b.sealTime.slice(0, 5)}</span>
+                ) : Number.isFinite(b.pct) ? (
+                  <span className="fbws-bb-meta">+{b.pct.toFixed(1)}%</span>
                 ) : null}
-                {pool.bullCount > 1 && <span className="fbws-bb-more">+{pool.bullCount - 1}</span>}
+                {idx === topBulls.length - 1 && pool.bullCount > topBulls.length && (
+                  <span className="fbws-bb-more">+{pool.bullCount - topBulls.length}</span>
+                )}
               </button>
-            ) : (
+            )) : (
               <span className="fbws-bb-empty">无显著多头</span>
             )}
 
-            {topBear ? (
+            {topBears.length ? topBears.map((b, idx) => (
               <button
+                key={`bear-${b.code}`}
                 type="button"
                 className="fbws-bb-chip is-bear"
-                onClick={() => onSelectStock?.(toPeerSelectPayload(topBear))}
-                title={`点击查看 ${topBear.name} 日 K 线`}
+                onClick={() => onSelectStock?.(toPeerSelectPayload(b))}
+                title={`点击查看 ${b.name} 日 K 线`}
               >
                 <span className="fbws-bb-role">空</span>
-                <b>{topBear.name}</b>
-                <span className="fbws-bb-score">{topBear.score}分</span>
-                {topBear.tags?.[0] && <span className="fbws-bb-meta">{topBear.tags[0]}</span>}
-                {pool.bearCount > 1 && <span className="fbws-bb-more">+{pool.bearCount - 1}</span>}
+                <b>{b.name}</b>
+                <span className="fbws-bb-score">{b.score}分</span>
+                {b.tags?.[0] && <span className="fbws-bb-meta">{b.tags[0]}</span>}
+                {idx === topBears.length - 1 && pool.bearCount > topBears.length && (
+                  <span className="fbws-bb-more">+{pool.bearCount - topBears.length}</span>
+                )}
               </button>
-            ) : (
+            )) : (
               <span className="fbws-bb-safe">
                 <ShieldCheck size={12} /> 无显著空头压制
               </span>
@@ -249,7 +483,7 @@ function ScoreCard({ item, selectedCode, onSelectStock, onOpenBullBear }) {
   );
 }
 
-function ScoreTable({ items, selectedCode, onSelectStock, onOpenBullBear }) {
+function ScoreTable({ items, selectedCode, onSelectStock, onOpenModal }) {
   return (
     <div className="fbws-table-wrap">
       <table className="fbws-table">
@@ -265,7 +499,7 @@ function ScoreTable({ items, selectedCode, onSelectStock, onOpenBullBear }) {
             <th>先期堆量</th>
             <th>距60低</th>
             <th className="center">低 / 量 / 形 / 质 / 板</th>
-            <th className="left">并集多空</th>
+            <th className="left">并集多空（点击弹窗）</th>
             <th className="left">扣分预警</th>
           </tr>
         </thead>
@@ -316,20 +550,27 @@ function ScoreTable({ items, selectedCode, onSelectStock, onOpenBullBear }) {
                   </div>
                 </td>
                 <td
-                  className="left"
+                  className="left fbws-table-bb-cell"
+                  title="点击弹出该股完整并集板块最大多头与最大空头榜单"
                   onClick={(e) => {
-                    if (typeof onOpenBullBear === "function") {
-                      e.stopPropagation();
-                      onOpenBullBear(item.code);
-                    }
+                    e.stopPropagation();
+                    onOpenModal?.(item);
                   }}
                 >
                   <div className="fbws-table-bb">
-                    {topBull && (
-                      <span className="fbws-bb-mini is-bull">多 {topBull.name} {topBull.score}</span>
+                    {topBull ? (
+                      <span className="fbws-bb-mini is-bull">
+                        多 {topBull.name} {topBull.score}
+                        {pool.bullCount > 1 ? ` +${pool.bullCount - 1}` : ""}
+                      </span>
+                    ) : (
+                      <span className="fbws-bb-mini is-empty">无多头</span>
                     )}
                     {topBear ? (
-                      <span className="fbws-bb-mini is-bear">空 {topBear.name} {topBear.score}</span>
+                      <span className="fbws-bb-mini is-bear">
+                        空 {topBear.name} {topBear.score}
+                        {pool.bearCount > 1 ? ` +${pool.bearCount - 1}` : ""}
+                      </span>
                     ) : (
                       <span className="fbws-bb-mini is-safe">无空头</span>
                     )}
@@ -371,6 +612,7 @@ export default function FirstBoardWatchScore({
   const [showRules, setShowRules] = useState(false);
   const [showBelow, setShowBelow] = useState(false);
   const [showFiltered, setShowFiltered] = useState(false);
+  const [modalTarget, setModalTarget] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -450,6 +692,7 @@ export default function FirstBoardWatchScore({
   }
 
   const s = payload?.summary || {};
+  const effectiveDate = date || payload?.date || "";
 
   return (
     <div className="fbws-root">
@@ -535,10 +778,10 @@ export default function FirstBoardWatchScore({
         <div className="fbws-rules-drawer">
           <span><b>版本：</b>观察评分 V{payload?.version}</span>
           <span><b>范围：</b>沪深主板 10cm 首板 · 流通市值 30~300 亿</span>
-          <span><b>板块口径：</b>板块助攻（10分）与卡片最大多头/空头统一按「<b>全部产业二级板块 + 全部自定义题材并集去重</b>」计算</span>
+          <span><b>板块口径：</b>板块助攻（10分）与最大多头/空头弹窗统一按「<b>全部产业二级板块 + 全部自定义题材并集去重</b>」计算</span>
           <span><b>权重：</b>低位安全 25 · 先期量能 25 · 形态匹配 25（形态B首板蓄势优先）· 首板质量 15 · 板块助攻 10</span>
           <span><b>分级：</b>A 级重点（≥80 分）· B 级备选（65~79 分）</span>
-          <span><b>说明：</b>未启用高位加速股硬排除，暂未接入买入评分；点击任意多头/空头芯片可查看其 K 线，点击「完整多空」可切入板块多空标杆页。</span>
+          <span><b>操作：</b>点击卡片「多空弹窗」或表格「并集多空」列即可原地弹出完整多头/空头榜，弹窗内点股名可直接在右侧看日 K 线。</span>
         </div>
       )}
 
@@ -550,7 +793,7 @@ export default function FirstBoardWatchScore({
             items={combinedQualified}
             selectedCode={selectedCode}
             onSelectStock={onSelectStock}
-            onOpenBullBear={onOpenBullBear}
+            onOpenModal={setModalTarget}
           />
         )
       ) : (
@@ -574,7 +817,7 @@ export default function FirstBoardWatchScore({
                       item={item}
                       selectedCode={selectedCode}
                       onSelectStock={onSelectStock}
-                      onOpenBullBear={onOpenBullBear}
+                      onOpenModal={setModalTarget}
                     />
                   ))}
                 </div>
@@ -601,7 +844,7 @@ export default function FirstBoardWatchScore({
                       item={item}
                       selectedCode={selectedCode}
                       onSelectStock={onSelectStock}
-                      onOpenBullBear={onOpenBullBear}
+                      onOpenModal={setModalTarget}
                     />
                   ))}
                 </div>
@@ -625,7 +868,7 @@ export default function FirstBoardWatchScore({
                 items={below}
                 selectedCode={selectedCode}
                 onSelectStock={onSelectStock}
-                onOpenBullBear={onOpenBullBear}
+                onOpenModal={setModalTarget}
               />
             ) : (
               <div className="fbws-grid">
@@ -635,7 +878,7 @@ export default function FirstBoardWatchScore({
                     item={item}
                     selectedCode={selectedCode}
                     onSelectStock={onSelectStock}
-                    onOpenBullBear={onOpenBullBear}
+                    onOpenModal={setModalTarget}
                   />
                 ))}
               </div>
@@ -666,6 +909,16 @@ export default function FirstBoardWatchScore({
           </div>
         )}
       </div>
+
+      {modalTarget && (
+        <UnionBullBearModal
+          target={modalTarget}
+          date={effectiveDate}
+          onClose={() => setModalTarget(null)}
+          onSelectStock={onSelectStock}
+          onOpenBullBear={onOpenBullBear}
+        />
+      )}
     </div>
   );
 }
