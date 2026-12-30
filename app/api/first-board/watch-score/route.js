@@ -15,6 +15,7 @@ import {
 } from "../../../../lib/first-board-watch-score.js";
 import { loadMarketBullBearContext } from "../../../../lib/sector-bull-bear-service.js";
 import { BULL_BEAR_VERSION } from "../../../../lib/sector-bull-bear.js";
+import { CONCEPT_REGISTRY_PATH } from "../../../../lib/concept-registry.js";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -240,12 +241,13 @@ export async function GET(request) {
     }
     const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? dateParam : parquetList.at(-1).date;
     const latestFile = parquetList.at(-1);
-    const [latestSig, topicsSig, sectorSig] = await Promise.all([
+    const [latestSig, topicsSig, sectorSig, conceptSig] = await Promise.all([
       statSignature(latestFile.path),
       statSignature(CUSTOM_TOPICS_PATH),
       statSignature(STOCK_SECTOR_MAP_PATH),
+      statSignature(CONCEPT_REGISTRY_PATH),
     ]);
-    const memoKey = `${WATCH_SCORE_VERSION}|bb:${BULL_BEAR_VERSION}|${targetDate}|${parquetList.length}|${latestSig}|${topicsSig}|${sectorSig}`;
+    const memoKey = `${WATCH_SCORE_VERSION}|bb:${BULL_BEAR_VERSION}|${targetDate}|${parquetList.length}|${latestSig}|${topicsSig}|${sectorSig}|${conceptSig}`;
     const cached = watchResponseMemo.get(memoKey);
     if (cached) {
       touchResponseMemo(memoKey, cached);

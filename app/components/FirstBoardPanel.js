@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Flame, RefreshCw, Search, FolderPlus, Layers, ChevronDown, ChevronRight, X, CheckCircle2, Inbox, Tag, Plus } from "lucide-react";
+import { ArrowLeft, Flame, RefreshCw, Search, FolderPlus, Layers, ChevronDown, ChevronRight, X, CheckCircle2, Inbox, Tag, Plus, Sparkles, AlertTriangle } from "lucide-react";
 import { StockDays } from "./TopicQuotes";
 import FirstBoardWatchScore from "./FirstBoardWatchScore";
 import FirstBoardBuyScore from "./FirstBoardBuyScore";
@@ -90,6 +90,9 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
   const [hoveredCode, setHoveredCode] = useState("");
   const [activeTopicId, setActiveTopicId] = useState("");
   const [bullBearFocusCode, setBullBearFocusCode] = useState("");
+  const [aiClassifying, setAiClassifying] = useState(false);
+  const [aiStatus, setAiStatus] = useState(null);
+  const [classifyVersion, setClassifyVersion] = useState(0);
   const [sidebarTopicQuery, setSidebarTopicQuery] = useState("");
   const unclassifiedCardRef = useRef(null);
 
@@ -149,7 +152,41 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
 
   useEffect(() => {
     loadFirstBoards("");
+    fetch("/api/first-board/ai-classify", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (j) setAiStatus(j); })
+      .catch(() => {});
   }, []);
+
+  async function handleAiClassify() {
+    if (aiClassifying) return;
+    setAiClassifying(true);
+    setError("");
+    setNotice("");
+    try {
+      const targetDate = date || data?.date || "";
+      const res = await fetch("/api/first-board/ai-classify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ date: targetDate, onlyUnclassified: true }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`);
+      if (json.balanceInfo) setAiStatus((prev) => ({ ...(prev || {}), ...json.balanceInfo, quotaWarning: json.quotaWarning || json.balanceInfo.quotaWarning }));
+      const bits = [`已处理 ${json.processedCount ?? 0} 只未归类首板`];
+      if (json.createdRoots?.length) bits.push(`新建题材：${json.createdRoots.join("、")}`);
+      if (json.createdSubGroups?.length) bits.push(`新建子分组：${json.createdSubGroups.join("、")}`);
+      if (json.syncedConcepts?.length) bits.push(`同步 ${json.syncedConcepts.length} 个概念全量成分`);
+      if (json.balanceInfo?.totalBalance != null) bits.push(`DeepSeek 余额 ¥${Number(json.balanceInfo.totalBalance).toFixed(2)}`);
+      setNotice(bits.join(" · "));
+      await loadFirstBoards(targetDate, false);
+      setClassifyVersion((v) => v + 1);
+    } catch (err) {
+      setError(err.message || "AI 智能归类失败");
+    } finally {
+      setAiClassifying(false);
+    }
+  }
 
   function openClassifyModal(stock) {
     setClassifyTarget(stock);
@@ -501,6 +538,29 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
             <RefreshCw size={14} />
             {refreshing ? "正在刷新…" : "刷新当日行情"}
           </button>
+          <button
+            type="button"
+            disabled={loading || refreshing || aiClassifying}
+            onClick={handleAiClassify}
+            title="使用 DeepSeek 自动提炼当日未归类首板核心题材、合并子分组并同步概念全量成分股"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "6px 12px",
+              borderRadius: 8,
+              border: "1px solid #c7d2fe",
+              background: aiClassifying ? "#e0e7ff" : "#eef2ff",
+              color: "#3730a3",
+              fontWeight: 600,
+              fontSize: 13,
+              cursor: aiClassifying ? "wait" : "pointer",
+              whiteSpace: "nowrap",
+            }}
+          >
+            <Sparkles size={14} />
+            {aiClassifying ? "AI 归类中…" : "AI 智能归类"}
+          </button>
         </div>
       </header>
 
@@ -652,6 +712,26 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
         </div>
         </div>
 
+      {aiStatus?.quotaWarning && (
+        <div
+          role="alert"
+          style={{
+            padding: "10px 14px",
+            borderRadius: 10,
+            background: aiStatus.quotaWarning.level === "error" ? "#fef2f2" : "#fffbeb",
+            border: aiStatus.quotaWarning.level === "error" ? "1px solid #fecaca" : "1px solid #fcd34d",
+            color: aiStatus.quotaWarning.level === "error" ? "#b91c1c" : "#92400e",
+            fontSize: 13,
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            fontWeight: 600,
+          }}
+        >
+          <AlertTriangle size={15} />
+          <span>{aiStatus.quotaWarning.message}</span>
+        </div>
+      )}
       {data?.warning && (
         <div style={{ padding: "10px 14px", borderRadius: 10, background: "#fffbeb", border: "1px solid #fcd34d", color: "#92400e", fontSize: 13 }}>
           {data.warning}
@@ -699,6 +779,7 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
 
       {viewMode === "watch-score" ? (
         <FirstBoardWatchScore
+          key={`ws-${classifyVersion}`}
           date={date || data?.date || ""}
           keyword={keyword}
           selectedCode={selectedStock?.code || ""}
@@ -710,6 +791,7 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
         />
       ) : viewMode === "buy-score" ? (
         <FirstBoardBuyScore
+          key={`bs-${classifyVersion}`}
           date={date || data?.date || ""}
           keyword={keyword}
           selectedCode={selectedStock?.code || ""}
@@ -721,6 +803,7 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
         />
       ) : viewMode === "bull-bear" ? (
         <SectorBullBearPanel
+          key={`bb-${classifyVersion}`}
           date={date || data?.date || ""}
           focusCode={bullBearFocusCode}
           onClearFocus={() => setBullBearFocusCode("")}

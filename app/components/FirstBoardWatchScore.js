@@ -144,7 +144,7 @@ function UnionBullBearModal({ target, date, onClose, onSelectStock, onOpenBullBe
               <Layers size={12} color="#64748b" />
               {groups.length ? groups.map((g) => (
                 <span key={g.key} className={`fbws-modal-gpill ${g.type === "topic" ? "is-topic" : ""}`}>
-                  {g.type === "topic" ? "题材" : "产业"} · {g.label}
+                  {g.type === "topic" ? "题材" : "主业"} · {g.label} {g.type === "topic" ? "×1.0" : `×${Number(g.weight || 0.78).toFixed(2)}`}
                 </span>
               )) : <span className="fbws-muted">暂无板块/题材归属</span>}
             </div>
@@ -233,7 +233,7 @@ function UnionBullBearModal({ target, date, onClose, onSelectStock, onOpenBullBe
                             ))}
                             {b.matchedGroups?.slice(0, 2).map((g) => (
                               <span key={g.key} className="fbws-mtag">
-                                {g.type === "topic" ? "题" : "产"}·{g.label}
+                                {g.type === "topic" ? "题材×1.0" : `主业×${Number(g.weight || 0.78).toFixed(2)}`}·{g.label}
                               </span>
                             ))}
                           </div>
@@ -290,7 +290,7 @@ function UnionBullBearModal({ target, date, onClose, onSelectStock, onOpenBullBe
                             ))}
                             {b.matchedGroups?.slice(0, 2).map((g) => (
                               <span key={g.key} className="fbws-mtag">
-                                {g.type === "topic" ? "题" : "产"}·{g.label}
+                                {g.type === "topic" ? "题材×1.0" : `主业×${Number(g.weight || 0.78).toFixed(2)}`}·{g.label}
                               </span>
                             ))}
                           </div>

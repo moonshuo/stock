@@ -85,7 +85,7 @@ function BullBearCard({ item, side, selectedCode, onSelectStock, onFocusUnion })
               ))}
               {item.matchedGroups?.slice(0, 2).map((g) => (
                 <span key={g.key} className="sbb-tag is-group">
-                  {g.type === "topic" ? "题材" : "产业"} · {g.label}
+                  {g.type === "topic" ? "题材×1.0" : `主业×${Number(g.weight || 0.78).toFixed(2)}`} · {g.label}
                 </span>
               ))}
             </div>
@@ -430,7 +430,7 @@ export default function SectorBullBearPanel({
                             }}
                             title="点击仅查看该单一分组的多空榜"
                           >
-                            {g.type === "topic" ? "题材" : "产业"} · {g.label}
+                            {g.type === "topic" ? "题材×1.0" : `主业×${Number(g.weight || 0.78).toFixed(2)}`} · {g.label}
                           </button>
                         ))
                       ) : (
