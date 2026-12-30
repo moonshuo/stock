@@ -10,6 +10,8 @@ import {
   List,
   Info,
   LineChart,
+  ArrowRight,
+  ShieldCheck,
 } from "lucide-react";
 import "./firstBoardWatchScore.css";
 
@@ -60,13 +62,32 @@ function toSelectPayload(item) {
   };
 }
 
-function ScoreCard({ item, selectedCode, onSelectStock }) {
+function toPeerSelectPayload(peer) {
+  return {
+    code: peer.code,
+    name: peer.name,
+    changePct: peer.pct,
+  };
+}
+
+function unionScopeText(pool) {
+  if (!pool?.groups?.length) return "暂无板块/题材归属";
+  const labels = pool.groups.map((g) => g.label);
+  const shown = labels.slice(0, 2).join(" + ");
+  const more = labels.length > 2 ? ` 等${labels.length}类` : "";
+  return `${shown}${more} · 并集 ${pool.poolSize ?? 0} 股 · ${pool.limitUpCount ?? 0}涨停`;
+}
+
+function ScoreCard({ item, selectedCode, onSelectStock, onOpenBullBear }) {
   const isA = item.grade === "A";
   const isB = item.grade === "B";
   const gradeCls = isA ? "is-a" : isB ? "is-b" : "is-c";
   const patternCls = item.patternType === "B" ? "is-b" : item.patternType === "A" ? "is-a" : "";
   const isSelected = selectedCode && selectedCode === item.code;
   const sectorLabel = item.dimensions?.sector?.label;
+  const pool = item.sectorPool || null;
+  const topBull = pool?.topBulls?.[0] || null;
+  const topBear = pool?.topBears?.[0] || null;
 
   return (
     <article className={`fbws-card ${isSelected ? "is-selected" : ""}`}>
@@ -148,6 +169,66 @@ function ScoreCard({ item, selectedCode, onSelectStock }) {
         })}
       </div>
 
+      {pool && (
+        <div className="fbws-pool-box">
+          <div className="fbws-pool-head">
+            <span className="fbws-pool-scope" title={pool.groups?.map((g) => g.label).join(" + ")}>
+              {unionScopeText(pool)}
+            </span>
+            {typeof onOpenBullBear === "function" && (
+              <button
+                type="button"
+                className="fbws-pool-link"
+                onClick={() => onOpenBullBear(item.code)}
+              >
+                完整多空 <ArrowRight size={11} />
+              </button>
+            )}
+          </div>
+          <div className="fbws-pool-chips">
+            {topBull ? (
+              <button
+                type="button"
+                className="fbws-bb-chip is-bull"
+                onClick={() => onSelectStock?.(toPeerSelectPayload(topBull))}
+                title={`点击查看 ${topBull.name} 日 K 线`}
+              >
+                <span className="fbws-bb-role">多</span>
+                <b>{topBull.name}</b>
+                <span className="fbws-bb-score">{topBull.score}分</span>
+                {topBull.sealTime ? (
+                  <span className="fbws-bb-meta">{topBull.sealTime.slice(0, 5)}</span>
+                ) : Number.isFinite(topBull.pct) ? (
+                  <span className="fbws-bb-meta">+{topBull.pct.toFixed(1)}%</span>
+                ) : null}
+                {pool.bullCount > 1 && <span className="fbws-bb-more">+{pool.bullCount - 1}</span>}
+              </button>
+            ) : (
+              <span className="fbws-bb-empty">无显著多头</span>
+            )}
+
+            {topBear ? (
+              <button
+                type="button"
+                className="fbws-bb-chip is-bear"
+                onClick={() => onSelectStock?.(toPeerSelectPayload(topBear))}
+                title={`点击查看 ${topBear.name} 日 K 线`}
+              >
+                <span className="fbws-bb-role">空</span>
+                <b>{topBear.name}</b>
+                <span className="fbws-bb-score">{topBear.score}分</span>
+                {topBear.tags?.[0] && <span className="fbws-bb-meta">{topBear.tags[0]}</span>}
+                {pool.bearCount > 1 && <span className="fbws-bb-more">+{pool.bearCount - 1}</span>}
+              </button>
+            ) : (
+              <span className="fbws-bb-safe">
+                <ShieldCheck size={12} /> 无显著空头压制
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
       <footer className="fbws-card-foot">
         <span className="fbws-diag">
           {item.patternDetail || item.patternLabel}
@@ -168,7 +249,7 @@ function ScoreCard({ item, selectedCode, onSelectStock }) {
   );
 }
 
-function ScoreTable({ items, selectedCode, onSelectStock }) {
+function ScoreTable({ items, selectedCode, onSelectStock, onOpenBullBear }) {
   return (
     <div className="fbws-table-wrap">
       <table className="fbws-table">
@@ -184,6 +265,7 @@ function ScoreTable({ items, selectedCode, onSelectStock }) {
             <th>先期堆量</th>
             <th>距60低</th>
             <th className="center">低 / 量 / 形 / 质 / 板</th>
+            <th className="left">并集多空</th>
             <th className="left">扣分预警</th>
           </tr>
         </thead>
@@ -193,6 +275,9 @@ function ScoreTable({ items, selectedCode, onSelectStock }) {
             const patternCls = item.patternType === "B" ? "is-b" : item.patternType === "A" ? "is-a" : "";
             const isSelected = selectedCode && selectedCode === item.code;
             const d = item.dimensions || {};
+            const pool = item.sectorPool;
+            const topBull = pool?.topBulls?.[0];
+            const topBear = pool?.topBears?.[0];
             return (
               <tr
                 key={item.code}
@@ -230,6 +315,26 @@ function ScoreTable({ items, selectedCode, onSelectStock }) {
                     <span>{d.sector?.score ?? 0}</span>
                   </div>
                 </td>
+                <td
+                  className="left"
+                  onClick={(e) => {
+                    if (typeof onOpenBullBear === "function") {
+                      e.stopPropagation();
+                      onOpenBullBear(item.code);
+                    }
+                  }}
+                >
+                  <div className="fbws-table-bb">
+                    {topBull && (
+                      <span className="fbws-bb-mini is-bull">多 {topBull.name} {topBull.score}</span>
+                    )}
+                    {topBear ? (
+                      <span className="fbws-bb-mini is-bear">空 {topBear.name} {topBear.score}</span>
+                    ) : (
+                      <span className="fbws-bb-mini is-safe">无空头</span>
+                    )}
+                  </div>
+                </td>
                 <td className="left">
                   {item.penalties?.length ? (
                     <div className="fbws-penalties">
@@ -250,7 +355,13 @@ function ScoreTable({ items, selectedCode, onSelectStock }) {
   );
 }
 
-export default function FirstBoardWatchScore({ date, keyword = "", selectedCode = "", onSelectStock }) {
+export default function FirstBoardWatchScore({
+  date,
+  keyword = "",
+  selectedCode = "",
+  onSelectStock,
+  onOpenBullBear,
+}) {
   const [payload, setPayload] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -326,7 +437,7 @@ export default function FirstBoardWatchScore({ date, keyword = "", selectedCode 
   if (loading) {
     return (
       <div className="fbws-empty">
-        正在计算主板首板观察评分（聚合近 65 日日线与流通市值）…
+        正在计算主板首板观察评分（聚合近 65 日日线、流通市值与并集板块多空）…
       </div>
     );
   }
@@ -424,9 +535,10 @@ export default function FirstBoardWatchScore({ date, keyword = "", selectedCode 
         <div className="fbws-rules-drawer">
           <span><b>版本：</b>观察评分 V{payload?.version}</span>
           <span><b>范围：</b>沪深主板 10cm 首板 · 流通市值 30~300 亿</span>
+          <span><b>板块口径：</b>板块助攻（10分）与卡片最大多头/空头统一按「<b>全部产业二级板块 + 全部自定义题材并集去重</b>」计算</span>
           <span><b>权重：</b>低位安全 25 · 先期量能 25 · 形态匹配 25（形态B首板蓄势优先）· 首板质量 15 · 板块助攻 10</span>
           <span><b>分级：</b>A 级重点（≥80 分）· B 级备选（65~79 分）</span>
-          <span><b>说明：</b>未启用高位加速股硬排除，暂未接入买入评分；点击股票名可在右侧查看历史日 K 线。</span>
+          <span><b>说明：</b>未启用高位加速股硬排除，暂未接入买入评分；点击任意多头/空头芯片可查看其 K 线，点击「完整多空」可切入板块多空标杆页。</span>
         </div>
       )}
 
@@ -434,7 +546,12 @@ export default function FirstBoardWatchScore({ date, keyword = "", selectedCode 
         combinedQualified.length === 0 ? (
           <div className="fbws-empty">当前筛选条件下暂无符合要求的观察标的。</div>
         ) : (
-          <ScoreTable items={combinedQualified} selectedCode={selectedCode} onSelectStock={onSelectStock} />
+          <ScoreTable
+            items={combinedQualified}
+            selectedCode={selectedCode}
+            onSelectStock={onSelectStock}
+            onOpenBullBear={onOpenBullBear}
+          />
         )
       ) : (
         <>
@@ -452,7 +569,13 @@ export default function FirstBoardWatchScore({ date, keyword = "", selectedCode 
               ) : (
                 <div className="fbws-grid">
                   {gradeA.map((item) => (
-                    <ScoreCard key={item.code} item={item} selectedCode={selectedCode} onSelectStock={onSelectStock} />
+                    <ScoreCard
+                      key={item.code}
+                      item={item}
+                      selectedCode={selectedCode}
+                      onSelectStock={onSelectStock}
+                      onOpenBullBear={onOpenBullBear}
+                    />
                   ))}
                 </div>
               )}
@@ -473,7 +596,13 @@ export default function FirstBoardWatchScore({ date, keyword = "", selectedCode 
               ) : (
                 <div className="fbws-grid">
                   {gradeB.map((item) => (
-                    <ScoreCard key={item.code} item={item} selectedCode={selectedCode} onSelectStock={onSelectStock} />
+                    <ScoreCard
+                      key={item.code}
+                      item={item}
+                      selectedCode={selectedCode}
+                      onSelectStock={onSelectStock}
+                      onOpenBullBear={onOpenBullBear}
+                    />
                   ))}
                 </div>
               )}
@@ -492,11 +621,22 @@ export default function FirstBoardWatchScore({ date, keyword = "", selectedCode 
             {below.length === 0 ? (
               <div style={{ color: "#64748b", fontSize: 12.5 }}>无</div>
             ) : layoutMode === "table" ? (
-              <ScoreTable items={below} selectedCode={selectedCode} onSelectStock={onSelectStock} />
+              <ScoreTable
+                items={below}
+                selectedCode={selectedCode}
+                onSelectStock={onSelectStock}
+                onOpenBullBear={onOpenBullBear}
+              />
             ) : (
               <div className="fbws-grid">
                 {below.map((item) => (
-                  <ScoreCard key={item.code} item={item} selectedCode={selectedCode} onSelectStock={onSelectStock} />
+                  <ScoreCard
+                    key={item.code}
+                    item={item}
+                    selectedCode={selectedCode}
+                    onSelectStock={onSelectStock}
+                    onOpenBullBear={onOpenBullBear}
+                  />
                 ))}
               </div>
             )}

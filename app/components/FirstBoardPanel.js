@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Flame, RefreshCw, Search, FolderPlus, Layers, ChevronDown, ChevronRight, X, CheckCircle2, Inbox, Tag, Plus } from "lucide-react";
 import { StockDays } from "./TopicQuotes";
 import FirstBoardWatchScore from "./FirstBoardWatchScore";
+import SectorBullBearPanel from "./SectorBullBearPanel";
 
 const NEW_TOPIC_VALUE = "__NEW_TOPIC__";
 const TOPIC_DOT_COLORS = ["#3656c6", "#0f9d76", "#d97706", "#7c3aed", "#e11d48", "#0284c7", "#16a34a", "#ea580c"];
@@ -87,6 +88,7 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
   const [selectedStock, setSelectedStock] = useState(null);
   const [hoveredCode, setHoveredCode] = useState("");
   const [activeTopicId, setActiveTopicId] = useState("");
+  const [bullBearFocusCode, setBullBearFocusCode] = useState("");
   const [sidebarTopicQuery, setSidebarTopicQuery] = useState("");
   const unclassifiedCardRef = useRef(null);
 
@@ -579,6 +581,7 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
               { key: "classified", label: `已归类题材 (${summary?.classifiedCount ?? 0})` },
               { key: "unclassified", label: `未分类题材库 (${summary?.unclassifiedCount ?? 0})` },
               { key: "watch-score", label: "一进二观察评分" },
+              { key: "bull-bear", label: "板块多空标杆" },
             ].map((tab) => {
               const active = viewMode === tab.key;
               return (
@@ -601,7 +604,7 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
                 </button>
               );
             })}
-            {viewMode !== "watch-score" && (
+            {viewMode !== "watch-score" && viewMode !== "bull-bear" && (
               <>
                 <span style={{ width: 1, height: 16, background: "#e2e8f0", margin: "0 4px" }} />
                 {["ALL", "10cm", "20cm", "30cm"].map((b) => {
@@ -693,7 +696,24 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
       )}
 
       {viewMode === "watch-score" ? (
-        <FirstBoardWatchScore date={date || data?.date || ""} keyword={keyword} selectedCode={selectedStock?.code || ""} onSelectStock={setSelectedStock} />
+        <FirstBoardWatchScore
+          date={date || data?.date || ""}
+          keyword={keyword}
+          selectedCode={selectedStock?.code || ""}
+          onSelectStock={setSelectedStock}
+          onOpenBullBear={(code) => {
+            setBullBearFocusCode(code);
+            setViewMode("bull-bear");
+          }}
+        />
+      ) : viewMode === "bull-bear" ? (
+        <SectorBullBearPanel
+          date={date || data?.date || ""}
+          focusCode={bullBearFocusCode}
+          onClearFocus={() => setBullBearFocusCode("")}
+          selectedCode={selectedStock?.code || ""}
+          onSelectStock={setSelectedStock}
+        />
       ) : loading ? (
         <div style={{ padding: 36, textAlign: "center", color: "#64748b", background: "#fff", borderRadius: 12, border: "1px solid #d8e0e8" }}>
           正在加载首板涨停与题材归类…

@@ -13,6 +13,8 @@ import {
   normalizeDailyBars,
   scoreWatchCandidate,
 } from "../../../../lib/first-board-watch-score.js";
+import { loadMarketBullBearContext } from "../../../../lib/sector-bull-bear-service.js";
+import { BULL_BEAR_VERSION } from "../../../../lib/sector-bull-bear.js";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -24,7 +26,7 @@ const ROOT = process.cwd();
 const FIVE_MIN_DIR = path.join(ROOT, "5分钟数据");
 const CUSTOM_TOPICS_PATH = path.join(ROOT, "data", "custom_topics.json");
 const STOCK_SECTOR_MAP_PATH = path.join(ROOT, "data", "stock_sector_map.json");
-const EXCLUDED_ROOT_TITLES = new Set(["总结位", "未分类题材库"]);
+const EXCLUDED_ROOT_TITLES = new Set(["总结位", "未分类题材库", "动态观察仓"]);
 
 const CIRC_SHARES_TTL_MS = 6 * 60 * 60 * 1000;
 const circSharesMemo = new Map();
@@ -197,19 +199,11 @@ function buildGroupLookups(topicsData, sectorMapData) {
     walk(root);
   }
 
-  const codeToSectors = new Map();
   const codeToPrimaryHint = new Map();
   for (const stock of sectorMapData?.stocks || []) {
     const code = normalizeCode(stock.code);
     if (!/^\d{6}$/.test(code)) continue;
-    const secSet = new Set();
     const clsList = stock.classifications || [];
-    for (const cls of clsList) {
-      const p = stock.primary_sector || cls.primary_sector || "";
-      const s = cls.secondary_sector || "";
-      if (p && s) secSet.add(`${p}/${s}`);
-    }
-    if (secSet.size) codeToSectors.set(code, secSet);
     const firstCls = clsList[0] || {};
     const parts = [
       stock.primary_sector || firstCls.primary_sector || "",
@@ -218,7 +212,7 @@ function buildGroupLookups(topicsData, sectorMapData) {
     if (parts.length) codeToPrimaryHint.set(code, parts.join(" / "));
   }
 
-  return { codeToTopics, codeToSectors, codeToPrimaryHint };
+  return { codeToTopics, codeToPrimaryHint };
 }
 
 function findPrevTradingDay(targetDate, calendarDays, parquetDates) {
@@ -251,7 +245,7 @@ export async function GET(request) {
       statSignature(CUSTOM_TOPICS_PATH),
       statSignature(STOCK_SECTOR_MAP_PATH),
     ]);
-    const memoKey = `${WATCH_SCORE_VERSION}|${targetDate}|${parquetList.length}|${latestSig}|${topicsSig}|${sectorSig}`;
+    const memoKey = `${WATCH_SCORE_VERSION}|bb:${BULL_BEAR_VERSION}|${targetDate}|${parquetList.length}|${latestSig}|${topicsSig}|${sectorSig}`;
     const cached = watchResponseMemo.get(memoKey);
     if (cached) {
       touchResponseMemo(memoKey, cached);
@@ -278,19 +272,7 @@ export async function GET(request) {
           : [],
       );
       const allLimitUps = todayData.limitUpStocks || [];
-      const { codeToTopics, codeToSectors, codeToPrimaryHint } = buildGroupLookups(topicsData, sectorMapData);
-
-      const topicLimitCount = new Map();
-      const sectorLimitCount = new Map();
-      for (const s of allLimitUps) {
-        const code = normalizeCode(s.code);
-        for (const t of codeToTopics.get(code) || []) {
-          topicLimitCount.set(t, (topicLimitCount.get(t) || 0) + 1);
-        }
-        for (const sec of codeToSectors.get(code) || []) {
-          sectorLimitCount.set(sec, (sectorLimitCount.get(sec) || 0) + 1);
-        }
-      }
+      const { codeToTopics, codeToPrimaryHint } = buildGroupLookups(topicsData, sectorMapData);
 
       const firstBoards = allLimitUps.filter((s) => !prevLimitSet.has(normalizeCode(s.code)));
       const mainFirstBoards = [];
@@ -306,9 +288,10 @@ export async function GET(request) {
       }
 
       const mainCodes = mainFirstBoards.map((s) => normalizeCode(s.code));
-      const [barsByCode, circSharesMap] = await Promise.all([
+      const [barsByCode, circSharesMap, bullBearCtx] = await Promise.all([
         queryBarsViaDuckDb(parquetList.map((item) => item.path), mainCodes),
         getCircSharesMap(mainCodes),
+        loadMarketBullBearContext(todayData.date),
       ]);
 
       const gradeA = [];
@@ -324,24 +307,20 @@ export async function GET(request) {
         const todayBar = bars.at(-1);
         const circMvYi = shares && todayBar?.close ? (shares * todayBar.close) / 1e8 : null;
 
-        let maxGroupLimitUps = 1;
+        // 统一使用「产业二级板块 + 自定义题材并集池」计算板块分与多空标杆
+        const union = bullBearCtx.getStockUnionReport(code, { minScore: 50, maxItems: 5 });
+        const maxGroupLimitUps = Math.max(1, union.limitUpCount || 1);
         let bestLabel = "独立首板";
-        const topicTitles = [...(codeToTopics.get(code) || [])];
-        for (const t of topicTitles) {
-          const cnt = topicLimitCount.get(t) || 1;
-          if (cnt > maxGroupLimitUps) {
-            maxGroupLimitUps = cnt;
-            bestLabel = `题材「${t}」${cnt}涨停`;
-          }
-        }
-        for (const sec of codeToSectors.get(code) || []) {
-          const cnt = sectorLimitCount.get(sec) || 1;
-          if (cnt > maxGroupLimitUps) {
-            maxGroupLimitUps = cnt;
-            bestLabel = `产业「${sec}」${cnt}涨停`;
+        if (union.groups.length > 0 && maxGroupLimitUps > 1) {
+          if (union.groups.length === 1) {
+            const g = union.groups[0];
+            bestLabel = `${g.type === "topic" ? "题材" : "产业"}「${g.label}」${maxGroupLimitUps}涨停`;
+          } else {
+            bestLabel = `并集(${union.groups.length}类) ${maxGroupLimitUps}涨停`;
           }
         }
 
+        const topicTitles = [...(codeToTopics.get(code) || [])];
         const scored = scoreWatchCandidate({
           code,
           name,
@@ -350,11 +329,40 @@ export async function GET(request) {
           sectorAssist: { maxGroupLimitUps, label: bestLabel },
         });
 
+        const sectorPool = {
+          groups: union.groups,
+          poolSize: union.poolSize,
+          limitUpCount: union.limitUpCount,
+          bullCount: union.bullCount,
+          coreBullCount: union.coreBullCount,
+          bearCount: union.bearCount,
+          coreBearCount: union.coreBearCount,
+          topBulls: union.bulls.slice(0, 3).map((b) => ({
+            code: b.code,
+            name: b.name,
+            score: b.totalScore,
+            tier: b.tier,
+            pct: b.metrics.pct,
+            sealTime: b.metrics.sealTimeStr,
+            tags: b.tags.slice(0, 2),
+          })),
+          topBears: union.bears.slice(0, 3).map((b) => ({
+            code: b.code,
+            name: b.name,
+            score: b.totalScore,
+            tier: b.tier,
+            pct: b.metrics.pct,
+            drawdown: b.metrics.drawdownFromHigh,
+            tags: b.tags.slice(0, 2),
+          })),
+        };
+
         const enrich = {
           ...scored,
           topics: topicTitles,
           sectorHint: codeToPrimaryHint.get(code) || "",
           amountYi: Number((Number(s.amount || 0) / 1e8).toFixed(2)),
+          sectorPool,
         };
 
         if (!scored.eligible) {
@@ -382,6 +390,7 @@ export async function GET(request) {
           board: "仅主板（10cm）",
           circMvRangeYi: [30, 300],
           highPositionFilter: "未启用",
+          sectorScope: "全部产业二级板块 + 全部自定义题材并集去重",
           weights: { position: 25, volume: 25, pattern: 25, quality: 15, sector: 10 },
           thresholds: { A: 80, B: 65 },
         },
