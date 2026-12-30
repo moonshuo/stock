@@ -93,6 +93,7 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
   const [aiClassifying, setAiClassifying] = useState(false);
   const [aiStatus, setAiStatus] = useState(null);
   const [classifyVersion, setClassifyVersion] = useState(0);
+  const [customTopicsTree, setCustomTopicsTree] = useState([]);
   const [sidebarTopicQuery, setSidebarTopicQuery] = useState("");
   const unclassifiedCardRef = useRef(null);
 
@@ -104,6 +105,45 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
   const [modalError, setModalError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [parking, setParking] = useState(false);
+
+  const loadCustomTopicsTree = () => {
+    fetch("/api/custom-topics", { cache: "no-cache" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (Array.isArray(j?.topics)) setCustomTopicsTree(j.topics); })
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    loadCustomTopicsTree();
+  }, [classifyVersion]);
+
+  const stockTopicsMap = useMemo(() => {
+    const EXCLUDED = new Set(["总结位", "未分类题材库", "观察仓", "动态观察仓"]);
+    const map = new Map();
+    for (const root of customTopicsTree || []) {
+      if (!root || root.dynamic) continue;
+      const topicTitle = String(root.title || "").trim();
+      if (!topicTitle || EXCLUDED.has(topicTitle)) continue;
+      const walk = (node, pathArr) => {
+        if (!node) return;
+        if (node.node_type === "stock" && node.stock_code) {
+          const code = String(node.stock_code).replace(/\D/g, "").padStart(6, "0").slice(-6);
+          if (code && code !== "000000") {
+            const subPath = pathArr.slice(1).join(" / ");
+            const list = map.get(code) || [];
+            if (!list.some((x) => x.topicTitle === topicTitle && x.subPath === subPath)) {
+              list.push({ topicTitle, subPath });
+              map.set(code, list);
+            }
+          }
+        }
+        const nextPath = node.title ? [...pathArr, String(node.title).trim()] : pathArr;
+        for (const ch of node.children || []) walk(ch, nextPath);
+      };
+      walk(root, []);
+    }
+    return map;
+  }, [customTopicsTree]);
 
   const stockByCode = useMemo(() => {
     const map = new Map();
@@ -328,6 +368,7 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
       });
 
       if (updatedSelected) setSelectedStock(updatedSelected);
+      loadCustomTopicsTree();
       setNotice(
         `已将 ${target.name}(${target.code}) 归类至「${json.topicTitle}${json.destTitle ? ` / ${json.destTitle}` : ""}」`,
       );
@@ -425,6 +466,8 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
   const summary = data?.summary;
   const topicOptions = data?.topicOptions || [];
   const activeSector = selectedStock ? stockByCode.get(selectedStock.code) : null;
+  const activeNormCode = selectedStock ? String(selectedStock.code || "").replace(/\D/g, "").padStart(6, "0").slice(-6) : "";
+  const activeTopics = activeNormCode ? (stockTopicsMap.get(activeNormCode) || []) : [];
   const unsyncedCount = (data?.unclassifiedStocks || []).filter((s) => !s.inUnclassifiedTopicNode).length;
 
   const modalTopic = topicOptions.find((t) => t.id === modalTopicId);
@@ -1552,20 +1595,67 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
                   </button>
                 )}
               <StockDays code={selectedStock.code} day={data?.date || date} quote={selectedStock} />
-              {activeSector && (
-                <div style={{ marginTop: 14, padding: 12, borderRadius: 8, background: "#f8fafc", border: "1px solid #e2e8f0", fontSize: 12.5 }}>
-                  <strong>产业分类：</strong>
-                  {(activeSector.classifications || [])
-                    .map((c) => [c.primary_sector, c.secondary_sector, ...(c.tertiary_sectors || [])].filter(Boolean).join(" / "))
-                    .join("；") || activeSector.primary_sector || "未归类"}
-                  {activeSector.product_tags?.length > 0 && (
-                    <div style={{ marginTop: 6, color: "#475569" }}>
-                      <strong>标签：</strong>
-                      {activeSector.product_tags.join("、")}
-                    </div>
+              <div style={{ marginTop: 14, padding: 12, borderRadius: 8, background: "#f8fafc", border: "1px solid #e2e8f0", fontSize: 12.5, display: "grid", gap: 8 }}>
+                <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+                  <strong>所属大题材：</strong>
+                  {activeTopics.length > 0 ? (
+                    activeTopics.map((t, idx) => (
+                      <span
+                        key={`${t.topicTitle}-${t.subPath}-${idx}`}
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          padding: "2px 8px",
+                          borderRadius: 999,
+                          background: "#eff6ff",
+                          border: "1px solid #bfdbfe",
+                          color: "#1d4ed8",
+                          fontSize: 12,
+                          fontWeight: 600,
+                        }}
+                      >
+                        {t.subPath ? `${t.topicTitle} / ${t.subPath}` : t.topicTitle}
+                      </span>
+                    ))
+                  ) : (
+                    <>
+                      <span style={{ color: "#94a3b8" }}>暂未归入自定义题材</span>
+                      <button
+                        type="button"
+                        onClick={() => openClassifyModal(selectedStock)}
+                        style={{
+                          padding: "1px 8px",
+                          borderRadius: 6,
+                          border: "1px solid #bfdbfe",
+                          background: "#fff",
+                          color: "#2563eb",
+                          fontSize: 11.5,
+                          fontWeight: 600,
+                          cursor: "pointer",
+                        }}
+                      >
+                        去归类
+                      </button>
+                    </>
                   )}
                 </div>
-              )}
+                {activeSector && (
+                  <div style={{ borderTop: "1px dashed #e2e8f0", paddingTop: 7 }}>
+                    <div>
+                      <strong>产业分类：</strong>
+                      {(activeSector.classifications || [])
+                        .map((c) => [c.primary_sector, c.secondary_sector, ...(c.tertiary_sectors || [])].filter(Boolean).join(" / "))
+                        .join("；") || activeSector.primary_sector || "未归类"}
+                    </div>
+                    {activeSector.product_tags?.length > 0 && (
+                      <div style={{ marginTop: 5, color: "#475569" }}>
+                        <strong>标签：</strong>
+                        {activeSector.product_tags.join("、")}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           </aside>
         </>
