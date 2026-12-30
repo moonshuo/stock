@@ -5,6 +5,8 @@ import {
   classifyQuotaError,
   fallbackRuleClassify,
   filterGenericReasonTags,
+  pruneExpiredTransientMembers,
+  reconcileTransientOnNewSignal,
 } from "../lib/ai-topic-classifier.js";
 import { validateTopics } from "../app/lib/topicTree.js";
 import {
@@ -149,4 +151,87 @@ test("classifyQuotaError 准确识别 402/429/401", () => {
   assert.equal(classifyQuotaError(429, "rate limit").code, "RATE_LIMITED");
   assert.equal(classifyQuotaError(401, "invalid api key").code, "INVALID_KEY");
   assert.equal(classifyQuotaError(500, "server error"), null);
+});
+
+test("规则 A & 规则 B：短期炒作股异动换线及超 30 交易日自动淘汰，持久核心股不受影响", () => {
+  const now = new Date().toISOString();
+  const topicsData = {
+    version: 1,
+    revision: "rev-2",
+    topics: [
+      { id: "t-a", title: "电池", node_type: "text", stock_code: null, notes: [], children: [
+        { id: "sub-1", title: "固态电池", node_type: "text", stock_code: null, notes: [], children: [
+          { id: "s-1", title: "临时股1", node_type: "stock", stock_code: "000001", notes: [], children: [], style: {}, collapsed: false, created_at: now, updated_at: now },
+        ], style: {}, collapsed: false, created_at: now, updated_at: now },
+        { id: "s-2", title: "核心股2", node_type: "stock", stock_code: "000002", notes: [], children: [], style: {}, collapsed: false, created_at: now, updated_at: now },
+        { id: "s-3", title: "过期股3", node_type: "stock", stock_code: "000003", notes: [], children: [], style: {}, collapsed: false, created_at: now, updated_at: now },
+      ], style: {}, collapsed: false, created_at: now, updated_at: now },
+    ],
+  };
+  const lifecycleStore = {
+    members: {
+      "000001|电池": { code: "000001", name: "临时股1", rootTopic: "电池", subGroup: "固态电池", kind: "transient", lastSignalDate: "2026-12-20" },
+      "000002|电池": { code: "000002", name: "核心股2", rootTopic: "电池", subGroup: null, kind: "permanent", lastSignalDate: "2026-10-01" },
+      "000003|电池": { code: "000003", name: "过期股3", rootTopic: "电池", subGroup: null, kind: "transient", lastSignalDate: "2026-10-01" },
+    },
+  };
+
+  // 规则 A：000001 再次异动但只提可控核聚变不再提电池 -> 自动从电池（及空子分组固态电池）删除
+  const rec = reconcileTransientOnNewSignal({
+    topicsData,
+    lifecycleStore,
+    code: "000001",
+    newRootTopic: "可控核聚变",
+    rawReason: "可控核聚变+超导磁体",
+    signalDate: "2026-12-30",
+  });
+  assert.equal(rec.changed, true);
+  assert.equal(rec.removedTopics.length, 1);
+  assert.equal(rec.removedTopics[0].rootTopic, "电池");
+
+  // 规则 B：构造 35 个交易日，000003 超 30 日自动删除，000002 为 permanent 保留
+  const tradingDays = Array.from({ length: 40 }, (_, i) => `2026-10-${String(i + 1).padStart(2, "0")}`);
+  tradingDays[0] = "2026-10-01";
+  const exp = pruneExpiredTransientMembers({
+    topicsData,
+    lifecycleStore,
+    tradingDays,
+    currentDate: tradingDays[35],
+    maxIdleTradingDays: 30,
+  });
+  assert.equal(exp.changed, true);
+  assert.equal(exp.prunedItems.length, 1);
+  assert.equal(exp.prunedItems[0].code, "000003");
+
+  validateTopics(topicsData);
+  const bat = topicsData.topics[0];
+  assert.deepEqual(bat.children.map((c) => c.stock_code), ["000002"]);
+});
+
+test("并集池只读 highRelCodes 且跨题材排他生效（兰石重装不再串进电池）", () => {
+  const topicsData = {
+    topics: [
+      { title: "可控核聚变", children: [{ node_type: "stock", stock_code: "603169", stock_name: "兰石重装" }] },
+      { title: "电池", children: [{ node_type: "stock", stock_code: "603906", stock_name: "龙蟠科技" }] },
+    ],
+  };
+  const conceptRegistry = {
+    concepts: {
+      锂电池概念: {
+        id: "02003574",
+        name: "锂电池概念",
+        // 原始大筐 600 只里混入了 603169 兰石重装
+        codes: ["603906", "603169", "002812"],
+        // 经高相关核验后只保留 603906, 002812（且即使含了 603169 也会被跨题材排他拦截）
+        highRelCodes: ["603906", "002812", "603169"],
+      },
+    },
+    topicConceptLinks: {
+      电池: ["锂电池概念"],
+    },
+  };
+  const index = buildUnifiedSectorIndex(topicsData, { stocks: [] }, conceptRegistry);
+  const batPool = index.getStockUnionPool("603906");
+  assert.equal(batPool.codes.includes("002812"), true);
+  assert.equal(batPool.codes.includes("603169"), false, "已明确归入可控核聚变的兰石重装严禁串进电池池");
 });

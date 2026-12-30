@@ -31,7 +31,7 @@ async function main() {
   }
   const elapsed = ((Date.now() - t0) / 1000).toFixed(1);
   console.log(
-    `[自动AI归类] 日期=${targetDate} 处理=${json.processedCount ?? 0} 新归类=${json.newlyClassifiedCount ?? 0} ` +
+    `[自动AI归类] 日期=${targetDate} 处理=${json.processedCount ?? 0} 新归类=${json.newlyClassifiedCount ?? 0} 淘汰清理=${json.prunedCount ?? 0} ` +
     `新建根题材=[${(json.createdRoots || []).join(",")}] 新建子分组=[${(json.createdSubGroups || []).join(",")}] ` +
     `同步概念=${(json.syncedConcepts || []).length}个 余额=${json.balanceInfo?.totalBalance ?? "未知"} ${json.balanceInfo?.currency || ""} 耗时=${elapsed}s`,
   );
