@@ -5,7 +5,7 @@
   "private": true,
   "scripts": {
     "dev": "node scripts/start-dev.mjs",
-    "build": "next build --webpack && opennextjs-cloudflare build --skipNextBuild && node scripts/prepare-hosting.mjs",
+    "build": "NEXT_STANDALONE=1 next build --webpack && opennextjs-cloudflare build --skipNextBuild && node scripts/prepare-hosting.mjs",
     "build:next": "next build --webpack",
     "convert:legacy": "node scripts/convert_legacy_library.mjs",
     "validate:data": "node scripts/validate_sector_data.mjs",

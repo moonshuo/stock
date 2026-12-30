@@ -1,6 +1,8 @@
 /** @type {import("next").NextConfig} */
+const isStandalone = process.env.NEXT_STANDALONE === "1";
+
 const nextConfig = {
-  output: "standalone",
+  ...(isStandalone ? { output: "standalone" } : {}),
   // DuckDB is a native server dependency and must be copied into the
   // standalone runtime instead of being resolved from a build-machine path.
   serverExternalPackages: ["duckdb"],

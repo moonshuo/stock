@@ -1,4 +1,4 @@
-import { readFile } from "fs/promises";
+import { readJsonMemo } from "../../../lib/json-store.js";
 import path from "path";
 import { NextResponse } from "next/server";
 import { backfillHistoricalDate, loadDailyMarket } from "../daily-market/route";
@@ -49,7 +49,7 @@ async function loadPriorTradingDays(date, count = 3) {
 }
 
 async function readJson(filePath) {
-  return JSON.parse(await readFile(filePath, "utf8"));
+  return readJsonMemo(filePath);
 }
 
 async function membersFor(primary, secondary) {

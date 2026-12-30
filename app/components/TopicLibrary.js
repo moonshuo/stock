@@ -512,7 +512,7 @@ export default function TopicLibrary({ universe, stocks, onExit }) {
   const lastRefresh = useRef();
   useEffect(() => {
     const controller = new AbortController();
-    const refresh = () => fetch("/api/custom-topics/market", { signal: controller.signal, cache: "no-store" })
+    const refresh = () => fetch("/api/custom-topics/market", { signal: controller.signal, cache: "no-cache" })
       .then(r => r.json()).then(data => {
         if (data.error) throw Error(data.error);
         setCalendarError("");

@@ -1,4 +1,4 @@
-import { readFile } from "fs/promises";
+import { readJsonMemo } from "../../../lib/json-store.js";
 import path from "path";
 import { NextResponse } from "next/server";
 import { loadDailyMarket } from "../daily-market/route";
@@ -50,7 +50,7 @@ function pctRank(value, values) {
 }
 
 async function membersFor(primary, secondary) {
-  const map = JSON.parse(await readFile(STOCK_MAP, "utf8"));
+  const map = await readJsonMemo(STOCK_MAP, { stocks: [] });
   return (map.stocks || []).filter((stock) => !isStStockName(stock.name) && (stock.classifications || []).some((item) => classificationPrimarySector(stock, item) === primary && item.secondary_sector === secondary))
     .map((stock) => {
       const matches = (stock.classifications || []).filter((item) => classificationPrimarySector(stock, item) === primary && item.secondary_sector === secondary);
@@ -150,7 +150,7 @@ export async function GET(request) {
   const { searchParams } = new URL(request.url);
   const date = String(searchParams.get("date") || ""), primary = String(searchParams.get("primary") || "").trim(), secondary = String(searchParams.get("secondary") || "").trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !primary || !secondary) return NextResponse.json({ error: "date、primary、secondary 为必填参数" }, { status: 400 });
-  const config = JSON.parse(await readFile(CONFIG, "utf8"));
+  const config = await readJsonMemo(CONFIG);
   const members = await membersFor(primary, secondary);
   if (members.length < config.candidate.minimum_members) return NextResponse.json({ leader_analysis: { status: "insufficient_data", candidates: [], missing_data: ["theme_member_count"] } });
   const historyDays = config.candidate.history_days ?? 10;

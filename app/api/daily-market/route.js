@@ -58,6 +58,9 @@ export function runDailyMarketTask(taskFn) {
 export function clearDailyMarketMemoryCache() {
   localParquetRowCache.clear();
   localParquetReadInFlight.clear();
+  if (typeof globalThis.__clearMainlineMemoryMemo === "function") {
+    globalThis.__clearMainlineMemoryMemo();
+  }
 }
 
 function normalizeDate(value = "") {

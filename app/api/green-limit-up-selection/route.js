@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server.js";
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { readJsonMemo } from "../../../lib/json-store.js";
 import path from "node:path";
 import { promisify } from "node:util";
 import { isChinaAShareNonTradingDay } from "../../../lib/ashare-trading-calendar.js";
@@ -109,7 +109,7 @@ async function attachRecentTertiaryScores(candidates, dates, endDate) {
   if (!candidates.length) return { candidates: [], unavailable: [] };
   if (dates.length !== TERTIARY_SCORE_WINDOW_DAYS) throw new Error(`三级板块评分需要完整的 ${TERTIARY_SCORE_WINDOW_DAYS} 个交易日`);
   const [stockMap, mainline] = await Promise.all([
-    readFile(STOCK_MAP_PATH, "utf8").then(JSON.parse),
+    readJsonMemo(STOCK_MAP_PATH, { stocks: [] }),
     loadMainlineSnapshotForTertiaryScores(endDate),
   ]);
   const stocks = new Map((stockMap.stocks || []).map((stock) => [stock.code, stock]));

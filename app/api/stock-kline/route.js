@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server.js";
-import { loadDailyMarket } from "../daily-market/route.js";
+import { loadDailyMarket, runDailyMarketTask } from "../daily-market/route.js";
 import { isChinaAShareNonTradingDay } from "../../../lib/ashare-trading-calendar.js";
 import { getMarketData } from "../../../lib/market-data.js";
 import { metadataFromHistoricalTurnover } from "../../../lib/backtest-market-metadata.js";
@@ -11,8 +11,30 @@ const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const CODE_PATTERN = /^\d{6}$/;
 const MAX_DAYS = 120;
 const LOCAL_DISPLAY_DAYS = 20;
+const HYDRATION_JOBS_LIMIT = 100;
 const hydrationJobs = new Map();
 const hydrationJobsByKey = new Map();
+const marketStockMapMemo = new WeakMap();
+
+function getMarketStockMap(market) {
+  const stocks = market?.stocks || [];
+  const cached = marketStockMapMemo.get(market);
+  if (cached && cached.stocks === stocks && cached.length === stocks.length) return cached.map;
+  const map = new Map(stocks.map((stock) => [stock.code, stock]));
+  marketStockMapMemo.set(market, { stocks, length: stocks.length, map });
+  return map;
+}
+
+function pruneHydrationJobs() {
+  if (hydrationJobs.size <= HYDRATION_JOBS_LIMIT) return;
+  for (const [id, job] of hydrationJobs.entries()) {
+    if (hydrationJobs.size <= HYDRATION_JOBS_LIMIT) break;
+    if (job?.status === "completed" || job?.status === "failed") {
+      hydrationJobs.delete(id);
+      if (job.key && hydrationJobsByKey.get(job.key) === id) hydrationJobsByKey.delete(job.key);
+    }
+  }
+}
 const n = (value) => Number.isFinite(Number(value)) ? Number(value) : null;
 
 function previousDate(date) {
@@ -22,7 +44,7 @@ function previousDate(date) {
 }
 
 function localBar(market, code) {
-  const quote = (market.stocks || []).find((stock) => stock.code === code);
+  const quote = getMarketStockMap(market).get(code);
   if (!quote || ![quote.open, quote.high, quote.low, quote.price, quote.preClose, quote.vol].every((value) => Number.isFinite(Number(value)))) return null;
   return {
     date: market.date, open: Number(quote.open), high: Number(quote.high), low: Number(quote.low), close: Number(quote.price),
@@ -45,7 +67,7 @@ async function tradingDates(endDate, count) {
 // view and lets the hydration task report precisely which dates remain absent.
 export async function loadLocalStockKline({ code, endDate, days = LOCAL_DISPLAY_DAYS }) {
   const dates = await tradingDates(endDate, Math.max(10, Math.min(LOCAL_DISPLAY_DAYS, Number(days) || LOCAL_DISPLAY_DAYS)));
-  const results = await Promise.all(dates.map((date) => loadDailyMarket(date, { localOnly: true, strictTradingDay: true })));
+  const results = await runDailyMarketTask(() => Promise.all(dates.map((date) => loadDailyMarket(date, { localOnly: true, strictTradingDay: true }))));
   const bars = results.map((market, index) => !market?.error && market.date === dates[index] && market.snapshot?.closing_confirmed ? localBar(market, code) : null).filter(Boolean);
   const unavailableDates = dates.filter((date) => !bars.some((bar) => bar.date === date));
   return {

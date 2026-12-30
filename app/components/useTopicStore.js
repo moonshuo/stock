@@ -62,7 +62,7 @@ export default function useTopicStore() {
     let stopped = false;
     async function load() {
       try {
-        const res = await fetch(endpoint, { cache: "no-store" });
+        const res = await fetch(endpoint, { cache: "no-cache" });
         const saved = await res.json();
         if (stopped) return;
         if (!res.ok) throw Error(saved.error);

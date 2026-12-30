@@ -1,9 +1,9 @@
-import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { selectUnified } from '../../../lib/stock-picker/unified-picker.js';
 import { createMarketStore } from '../../../lib/stock-picker/market-loader.js';
 import { mainlineAt } from '../../../lib/stock-picker/adapters/mainline-leader-adapter.js';
 import { validDate } from '../../../lib/stock-picker/ai-review.js';
+import { readJsonMemo } from '../../../lib/json-store.js';
 
 export const dynamic = 'force-dynamic';
 export async function GET(request) {
@@ -13,12 +13,17 @@ export async function GET(request) {
     return Response.json({ error: 'Invalid date, board or limit' }, { status: 400 });
   }
   try {
-    const load = async file => JSON.parse(await readFile(file, 'utf8'));
-    const [config, manifest] = await Promise.all([load('data/stock_picker_config.json'), load('output/stock-picker-eval/data_manifest.json')]);
+    const [rawConfig, manifest] = await Promise.all([
+      readJsonMemo('data/stock_picker_config.json'),
+      readJsonMemo('output/stock-picker-eval/data_manifest.json'),
+    ]);
     const date = requested ?? manifest.market.file_dates.filter(d => manifest.market.days[d]?.usable).sort().at(-1);
     if (!manifest.market.days[date]?.usable) return Response.json({ error: 'No market data for date' }, { status: 404 });
-    config.universe = { ...config.universe, main_board: true, chinext: board === 'all', star: board === 'all' };
-    config.max_candidates = Math.min(config.max_candidates, Number(limit));
+    const config = {
+      ...rawConfig,
+      universe: { ...rawConfig.universe, main_board: true, chinext: board === 'all', star: board === 'all' },
+      max_candidates: Math.min(rawConfig.max_candidates, Number(limit)),
+    };
     const helper = path.join(process.cwd(), 'lib/stock-picker/parquet_daily.py');
     const view = (await createMarketStore({ helper })).asOf(date);
     const ctx = { root: process.cwd(), config, manifest };

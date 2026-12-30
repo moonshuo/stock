@@ -1,4 +1,5 @@
 import { execFile } from "child_process";
+import { createHash } from "node:crypto";
 import { readdir } from "fs/promises";
 import path from "path";
 import { NextResponse } from "next/server.js";
@@ -193,12 +194,61 @@ export async function loadMarketTurnoverHistory(endDateValue, daysValue = 20) {
   }
 }
 
+const TURNOVER_HISTORY_MEMO_LIMIT = 64;
+const TURNOVER_TTL_TODAY_MS = 2 * 60 * 1000;
+const TURNOVER_TTL_HIST_MS = 6 * 60 * 60 * 1000;
+const turnoverHistoryMemo = new Map();
+const turnoverHistoryInFlight = new Map();
+
+function todayChinaDate() {
+  return new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+}
+
+function touchTurnoverMemo(key, value) {
+  if (turnoverHistoryMemo.has(key)) turnoverHistoryMemo.delete(key);
+  turnoverHistoryMemo.set(key, value);
+  while (turnoverHistoryMemo.size > TURNOVER_HISTORY_MEMO_LIMIT) {
+    turnoverHistoryMemo.delete(turnoverHistoryMemo.keys().next().value);
+  }
+}
+
 export async function GET(request) {
   const { searchParams } = new URL(request.url);
+  const endDateParam = searchParams.get("end_date");
+  const daysParam = searchParams.get("days");
+  const normalized = normalizeDate(endDateParam);
+  const days = Math.min(60, Math.max(2, Number.parseInt(daysParam, 10) || 20));
+  if (!normalized) {
+    return NextResponse.json({ error: "截止日期格式不正确，请使用 YYYY-MM-DD 或 YYYYMMDD" }, { status: 400 });
+  }
+  const key = `${normalized.dashed}|${days}`;
+  const ttl = normalized.dashed >= todayChinaDate() ? TURNOVER_TTL_TODAY_MS : TURNOVER_TTL_HIST_MS;
+  const ifNoneMatch = request?.headers?.get("if-none-match");
+
+  const cached = turnoverHistoryMemo.get(key);
+  if (cached && Date.now() - cached.fetchedAt < ttl) {
+    touchTurnoverMemo(key, cached);
+    const headers = { ETag: cached.etag, "Cache-Control": "no-cache" };
+    if (ifNoneMatch && ifNoneMatch === cached.etag) return new NextResponse(null, { status: 304, headers });
+    return new NextResponse(cached.body, { status: 200, headers: { ...headers, "Content-Type": "application/json; charset=utf-8" } });
+  }
+
   try {
-    const payload = await loadMarketTurnoverHistory(searchParams.get("end_date"), searchParams.get("days"));
+    let pending = turnoverHistoryInFlight.get(key);
+    if (!pending) {
+      pending = loadMarketTurnoverHistory(endDateParam, daysParam).finally(() => {
+        if (turnoverHistoryInFlight.get(key) === pending) turnoverHistoryInFlight.delete(key);
+      });
+      turnoverHistoryInFlight.set(key, pending);
+    }
+    const payload = await pending;
     if (payload.error) return NextResponse.json({ error: payload.error }, { status: payload.status });
-    return NextResponse.json(payload);
+    const body = JSON.stringify(payload);
+    const etag = `"${createHash("sha1").update(key + "|" + (payload.points?.length || 0) + "|" + (payload.points?.at(-1)?.amount_yuan || 0)).digest("hex").slice(0, 16)}"`;
+    touchTurnoverMemo(key, { etag, body, fetchedAt: Date.now() });
+    const headers = { ETag: etag, "Cache-Control": "no-cache" };
+    if (ifNoneMatch && ifNoneMatch === etag) return new NextResponse(null, { status: 304, headers });
+    return new NextResponse(body, { status: 200, headers: { ...headers, "Content-Type": "application/json; charset=utf-8" } });
   } catch (error) {
     return NextResponse.json({ error: `市场成交额抓取失败：${error.message}` }, { status: 502 });
   }

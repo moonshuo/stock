@@ -43,6 +43,22 @@ function todayInputValue() {
   return local.toISOString().slice(0, 10);
 }
 
+function hydrateMainlinePayload(payload) {
+  if (!payload || !payload.slim || !Array.isArray(payload.all_themes)) return payload;
+  const byKey = new Map(payload.all_themes.map((theme) => [theme.key || `${theme.primary}__${theme.name}`, theme]));
+  const themes = Array.isArray(payload.theme_keys) ? payload.theme_keys.map((key) => byKey.get(key)).filter(Boolean) : [];
+  const mainline = payload.mainline_keys
+    ? Object.fromEntries(Object.entries(payload.mainline_keys).map(([status, keys]) => [
+      status,
+      Array.isArray(keys) ? keys.map((key) => byKey.get(key)).filter(Boolean) : keys,
+    ]))
+    : { ranked: themes };
+  const requestedTheme = typeof payload.requested_theme === "string"
+    ? (byKey.get(payload.requested_theme) || null)
+    : payload.requested_theme;
+  return { ...payload, themes, mainline, requested_theme: requestedTheme };
+}
+
 function normalizeCode(value = "") {
   return String(value).replace(/\D/g, "").padStart(6, "0").slice(-6);
 }
@@ -874,7 +890,7 @@ export default function Home() {
         setRawMarketEnvironment({ date: payload.date, stocks: payload.stocks || [] });
         setMarketEnvironmentStatus("ready");
         try {
-          const turnoverResponse = await fetch(`/api/market-turnover-history?end_date=${encodeURIComponent(payload.date)}&days=20`, { cache: "no-store", signal: controller.signal });
+          const turnoverResponse = await fetch(`/api/market-turnover-history?end_date=${encodeURIComponent(payload.date)}&days=20`, { cache: "no-cache", signal: controller.signal });
           const turnoverPayload = await turnoverResponse.json();
           if (!turnoverResponse.ok) throw new Error(turnoverPayload.error || "市场成交额历史读取失败");
           setMarketTurnoverHistory(turnoverPayload.points || []);
@@ -2472,10 +2488,11 @@ export default function Home() {
       // Phase 1 returns the ranking without waiting for hundreds of core-module
       // calculations. Phase 2 starts immediately after the ranking is visible.
       params.set("include_core_modules", "0");
-      const response = await fetch(`/api/mainline?${params}`, { cache: "no-store" });
+      params.set("slim", "1");
+      const response = await fetch(`/api/mainline?${params}`, { cache: "no-cache" });
       const raw = await response.text();
       let payload;
-      try { payload = JSON.parse(raw); }
+      try { payload = hydrateMainlinePayload(JSON.parse(raw)); }
       catch { throw new Error(`主线接口未返回 JSON（HTTP ${response.status}），请点击“读取当日涨幅”重试`); }
       if (!response.ok) throw new Error(payload.error || "主线识别失败");
       if (requestId && dailyScanRequestRef.current !== requestId) return null;
@@ -2485,11 +2502,12 @@ export default function Home() {
       if (automatic.leader) setLeaderResults((current) => ({ ...current, ...automatic.leader }));
       const automaticParams = new URLSearchParams(params);
       automaticParams.set("include_core_modules", "1");
-      const coreTask = fetch(`/api/mainline?${automaticParams}`, { cache: "no-store" })
+      const coreTask = fetch(`/api/mainline?${automaticParams}`, { cache: "no-cache" })
         .then(async (automaticResponse) => {
           const automaticPayload = await automaticResponse.json();
           if (!automaticResponse.ok) throw new Error(automaticPayload.error || "核心模块自动分析失败");
           if (requestId && dailyScanRequestRef.current !== requestId) return;
+          Object.assign(automaticPayload, hydrateMainlinePayload(automaticPayload));
           setSystemMainline(automaticPayload);
           const modules = automaticPayload.automatic_modules || {};
           if (modules.capacity) setCapacityCoreResults((current) => ({ ...current, ...modules.capacity }));
@@ -2614,9 +2632,9 @@ export default function Home() {
         continue;
       }
       try {
-        const response = await fetch(`/api/mainline?date=${encodeURIComponent(dateValue)}&cycle_start_date=${encodeURIComponent(startDate)}&include_core_modules=0`, { cache: "no-store" });
+        const response = await fetch(`/api/mainline?date=${encodeURIComponent(dateValue)}&cycle_start_date=${encodeURIComponent(startDate)}&include_core_modules=0&slim=1`, { cache: "no-cache" });
         if (response.ok) {
-          const payload = await response.json();
+          const payload = hydrateMainlinePayload(await response.json());
           publishDailyPayload(payload);
           aggregatePayload(payload);
           onProgress?.({ date: dateValue, completed: index + 1, total: pendingDates.length, remaining: pendingDates.length - index - 1, done: true, reused: reusable ? dates.length - pendingDates.length : 0 });
