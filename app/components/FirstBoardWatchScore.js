@@ -1,177 +1,263 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { ChevronDown, ChevronRight, AlertTriangle, Sparkles, Filter } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  ChevronDown,
+  ChevronRight,
+  AlertTriangle,
+  Filter,
+  LayoutGrid,
+  List,
+  Info,
+  LineChart,
+} from "lucide-react";
+import "./firstBoardWatchScore.css";
 
 const DIM_META = [
-  { key: "position", label: "低位安全", max: 25, color: "#0284c7" },
-  { key: "volume", label: "先期量能", max: 25, color: "#7c3aed" },
-  { key: "pattern", label: "形态匹配", max: 25, color: "#dc2626" },
-  { key: "quality", label: "首板质量", max: 15, color: "#059669" },
-  { key: "sector", label: "板块助攻", max: 10, color: "#d97706" },
+  { key: "position", label: "低位", max: 25 },
+  { key: "volume", label: "量能", max: 25 },
+  { key: "pattern", label: "形态", max: 25 },
+  { key: "quality", label: "质量", max: 15 },
+  { key: "sector", label: "板块", max: 10 },
 ];
+
+const SORT_LABELS = {
+  score: "按总分排序",
+  pattern: "按形态分排序",
+  volume: "按先期量能排序",
+  circMv: "按流通市值(小→大)",
+  turnover: "按换手率排序",
+};
 
 function fmt(val, digits = 2, suffix = "") {
   return Number.isFinite(Number(val)) ? `${Number(val).toFixed(digits)}${suffix}` : "-";
 }
 
-function ScoreCard({ item, onSelectStock }) {
+function dimTier(val, max) {
+  const ratio = max > 0 ? val / max : 0;
+  if (ratio >= 0.8) return "tier-high";
+  if (ratio >= 0.6) return "tier-mid";
+  return "tier-low";
+}
+
+function shortPatternLabel(item) {
+  if (item.patternType === "B") {
+    return item.patternLabel?.includes("双首板") ? "B · 双首板蓄势" : "B · 横盘再突破";
+  }
+  if (item.patternType === "A") return "A · 底部穿线";
+  return "常规首板";
+}
+
+function toSelectPayload(item) {
+  return {
+    code: item.code,
+    name: item.name,
+    price: item.metrics?.close,
+    changePct: item.metrics?.pct,
+    amountYi: item.amountYi,
+    limitType: "10cm",
+    sectorHint: item.sectorHint,
+  };
+}
+
+function ScoreCard({ item, selectedCode, onSelectStock }) {
   const isA = item.grade === "A";
   const isB = item.grade === "B";
-  const badgeStyle = isA
-    ? { bg: "#fef2f2", fg: "#b91c1c", border: "#fca5a5" }
-    : isB
-      ? { bg: "#fffbeb", fg: "#b45309", border: "#fcd34d" }
-      : { bg: "#f8fafc", fg: "#475569", border: "#cbd5e1" };
-  const patternStyle = item.patternType === "B"
-    ? { bg: "#ede9fe", fg: "#6d28d9", border: "#c4b5fd" }
-    : { bg: "#e0f2fe", fg: "#0369a1", border: "#7dd3fc" };
+  const gradeCls = isA ? "is-a" : isB ? "is-b" : "is-c";
+  const patternCls = item.patternType === "B" ? "is-b" : item.patternType === "A" ? "is-a" : "";
+  const isSelected = selectedCode && selectedCode === item.code;
+  const sectorLabel = item.dimensions?.sector?.label;
 
   return (
-    <div
-      style={{
-        background: "#fff",
-        border: `1px solid ${isA ? "#fecaca" : "#e2e8f0"}`,
-        borderRadius: 12,
-        padding: "14px 16px",
-        display: "grid",
-        gap: 10,
-      }}
-    >
-      {/* Header row */}
-      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
-        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-          <span
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-              minWidth: 52,
-              padding: "4px 10px",
-              borderRadius: 8,
-              background: badgeStyle.bg,
-              color: badgeStyle.fg,
-              border: `1px solid ${badgeStyle.border}`,
-              fontSize: 18,
-              fontWeight: 800,
-              fontVariantNumeric: "tabular-nums",
-            }}
-          >
-            {item.totalScore}
-          </span>
-          <div style={{ display: "grid", gap: 2 }}>
-            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+    <article className={`fbws-card ${isSelected ? "is-selected" : ""}`}>
+      <header className="fbws-card-head">
+        <div className="fbws-card-left">
+          <div className={`fbws-score-pill ${gradeCls}`}>
+            <span className="fbws-score-num">{item.totalScore}</span>
+            <span className="fbws-score-grade">{isA ? "A级" : isB ? "B级" : "C级"}</span>
+          </div>
+          <div className="fbws-identity">
+            <div className="fbws-title-row">
               <button
                 type="button"
-                onClick={() => onSelectStock?.({
-                  code: item.code,
-                  name: item.name,
-                  price: item.metrics?.close,
-                  changePct: item.metrics?.pct,
-                  amountYi: item.amountYi,
-                  limitType: "10cm",
-                  sectorHint: item.sectorHint,
-                })}
+                className="fbws-name-btn"
+                onClick={() => onSelectStock?.(toSelectPayload(item))}
                 title="点击查看历史日 K 线"
-                style={{
-                  border: "none",
-                  background: "transparent",
-                  padding: 0,
-                  margin: 0,
-                  fontSize: 16,
-                  fontWeight: 700,
-                  color: "#0f172a",
-                  cursor: "pointer",
-                  textDecoration: "underline",
-                  textDecorationColor: "#cbd5e1",
-                  textUnderlineOffset: 3,
-                }}
               >
-                {item.name}
+                <span>{item.name}</span>
+                <LineChart size={13} className="fbws-kline-hint" />
               </button>
-              <span style={{ fontFamily: "monospace", fontSize: 12.5, color: "#64748b" }}>{item.code}</span>
-              <span style={{ padding: "2px 8px", borderRadius: 999, background: patternStyle.bg, color: patternStyle.fg, border: `1px solid ${patternStyle.border}`, fontSize: 11.5, fontWeight: 600 }}>
-                {item.patternLabel}
-              </span>
-              {item.topics?.map((t) => (
-                <span key={t} style={{ padding: "1px 7px", borderRadius: 999, background: "#f1f5f9", color: "#334155", fontSize: 11.5 }}>
-                  {t}
-                </span>
+              <span className="fbws-code">{item.code}</span>
+            </div>
+            <div className="fbws-tags-row">
+              {item.topics?.slice(0, 3).map((t) => (
+                <span key={t} className="fbws-tag">{t}</span>
               ))}
               {!item.topics?.length && item.sectorHint && (
-                <span style={{ padding: "1px 7px", borderRadius: 999, background: "#f8fafc", color: "#64748b", border: "1px solid #e2e8f0", fontSize: 11.5 }}>
-                  {item.sectorHint}
-                </span>
+                <span className="fbws-tag is-sector">{item.sectorHint}</span>
               )}
-            </div>
-            <div style={{ fontSize: 12, color: "#475569" }}>
-              {item.patternDetail}
-              {item.dimensions?.sector?.label && item.dimensions.sector.label !== "独立首板"
-                ? ` · ${item.dimensions.sector.label}`
-                : " · 独立首板"}
+              {sectorLabel && sectorLabel !== "独立首板" && (
+                <span className="fbws-tag is-sector">{sectorLabel}</span>
+              )}
             </div>
           </div>
         </div>
+        <span className={`fbws-pattern-badge ${patternCls}`} title={item.patternLabel}>
+          {shortPatternLabel(item)}
+        </span>
+      </header>
 
-        {/* Key metrics */}
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 12, fontSize: 12, color: "#334155", fontVariantNumeric: "tabular-nums" }}>
-          <span>市值 <b>{fmt(item.metrics?.circMvYi, 1, "亿")}</b></span>
-          <span>换手 <b>{fmt(item.metrics?.turnoverPct, 2, "%")}</b></span>
-          <span>5日量比 <b>{fmt(item.metrics?.volRatio5, 2, "x")}</b></span>
-          <span>先期堆量 <b>{fmt(item.metrics?.volStepRatio, 2, "x")}</b></span>
-          <span>距60低 <b>{fmt(item.metrics?.prevGainFromLow60, 1, "%")}</b></span>
+      <div className="fbws-metrics">
+        <div className="fbws-metric">
+          <span className="fbws-metric-label">流通市值</span>
+          <span className="fbws-metric-val">{fmt(item.metrics?.circMvYi, 1, "亿")}</span>
+        </div>
+        <div className="fbws-metric">
+          <span className="fbws-metric-label">换手率</span>
+          <span className="fbws-metric-val">{fmt(item.metrics?.turnoverPct, 2, "%")}</span>
+        </div>
+        <div className="fbws-metric">
+          <span className="fbws-metric-label">5日量比</span>
+          <span className="fbws-metric-val">{fmt(item.metrics?.volRatio5, 2, "x")}</span>
+        </div>
+        <div className="fbws-metric">
+          <span className="fbws-metric-label">先期堆量</span>
+          <span className="fbws-metric-val">{fmt(item.metrics?.volStepRatio, 2, "x")}</span>
+        </div>
+        <div className="fbws-metric">
+          <span className="fbws-metric-label">距60日低</span>
+          <span className="fbws-metric-val">{fmt(item.metrics?.prevGainFromLow60, 1, "%")}</span>
         </div>
       </div>
 
-      {/* 5-dimension bars */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 8 }}>
+      <div className="fbws-dims">
         {DIM_META.map((dim) => {
           const val = Number(item.dimensions?.[dim.key]?.score) || 0;
           const pct = Math.max(0, Math.min(100, (val / dim.max) * 100));
           return (
-            <div key={dim.key} style={{ display: "grid", gap: 3 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11.5, color: "#475569" }}>
+            <div key={dim.key} className="fbws-dim">
+              <div className="fbws-dim-top">
                 <span>{dim.label}</span>
-                <b style={{ color: "#0f172a", fontVariantNumeric: "tabular-nums" }}>{val}/{dim.max}</b>
+                <b>{val}/{dim.max}</b>
               </div>
-              <div style={{ height: 6, borderRadius: 999, background: "#f1f5f9", overflow: "hidden" }}>
-                <div style={{ width: `${pct}%`, height: "100%", borderRadius: 999, background: dim.color }} />
+              <div className="fbws-dim-track">
+                <div className={`fbws-dim-fill ${dimTier(val, dim.max)}`} style={{ width: `${pct}%` }} />
               </div>
             </div>
           );
         })}
       </div>
 
-      {/* Penalties if any */}
-      {item.penalties?.length > 0 && (
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-          <AlertTriangle size={13} color="#dc2626" />
-          {item.penalties.map((p) => (
-            <span
-              key={p.key}
-              style={{
-                padding: "2px 8px",
-                borderRadius: 6,
-                background: "#fef2f2",
-                color: "#b91c1c",
-                border: "1px solid #fecaca",
-                fontSize: 11.5,
-                fontWeight: 600,
-              }}
-            >
-              {p.label} {p.points}分
-            </span>
-          ))}
-        </div>
-      )}
+      <footer className="fbws-card-foot">
+        <span className="fbws-diag">
+          {item.patternDetail || item.patternLabel}
+          {sectorLabel === "独立首板" ? " · 独立首板" : ""}
+        </span>
+        {item.penalties?.length > 0 && (
+          <div className="fbws-penalties">
+            {item.penalties.map((p) => (
+              <span key={p.key} className="fbws-penalty">
+                <AlertTriangle size={11} />
+                {p.label} {p.points}
+              </span>
+            ))}
+          </div>
+        )}
+      </footer>
+    </article>
+  );
+}
+
+function ScoreTable({ items, selectedCode, onSelectStock }) {
+  return (
+    <div className="fbws-table-wrap">
+      <table className="fbws-table">
+        <thead>
+          <tr>
+            <th className="center">#</th>
+            <th className="center">总分</th>
+            <th className="left">股票 / 题材</th>
+            <th className="center">识别形态</th>
+            <th>流通市值</th>
+            <th>换手率</th>
+            <th>5日量比</th>
+            <th>先期堆量</th>
+            <th>距60低</th>
+            <th className="center">低 / 量 / 形 / 质 / 板</th>
+            <th className="left">扣分预警</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((item, idx) => {
+            const gradeCls = item.grade === "A" ? "is-a" : item.grade === "B" ? "is-b" : "is-c";
+            const patternCls = item.patternType === "B" ? "is-b" : item.patternType === "A" ? "is-a" : "";
+            const isSelected = selectedCode && selectedCode === item.code;
+            const d = item.dimensions || {};
+            return (
+              <tr
+                key={item.code}
+                className={isSelected ? "is-selected" : ""}
+                onClick={() => onSelectStock?.(toSelectPayload(item))}
+              >
+                <td className="center"><span className="fbws-rank">{idx + 1}</span></td>
+                <td className="center">
+                  <span className={`fbws-score-chip ${gradeCls}`}>{item.totalScore}</span>
+                </td>
+                <td className="left">
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <strong style={{ color: "#0f172a" }}>{item.name}</strong>
+                    <span className="fbws-code">{item.code}</span>
+                    {item.topics?.[0] && <span className="fbws-tag">{item.topics[0]}</span>}
+                    {!item.topics?.length && item.sectorHint && (
+                      <span className="fbws-tag is-sector">{item.sectorHint}</span>
+                    )}
+                  </div>
+                </td>
+                <td className="center">
+                  <span className={`fbws-pattern-badge ${patternCls}`}>{shortPatternLabel(item)}</span>
+                </td>
+                <td>{fmt(item.metrics?.circMvYi, 1, "亿")}</td>
+                <td>{fmt(item.metrics?.turnoverPct, 2, "%")}</td>
+                <td>{fmt(item.metrics?.volRatio5, 2, "x")}</td>
+                <td>{fmt(item.metrics?.volStepRatio, 2, "x")}</td>
+                <td>{fmt(item.metrics?.prevGainFromLow60, 1, "%")}</td>
+                <td className="center">
+                  <div className="fbws-mini-dims">
+                    <span>{d.position?.score ?? 0}</span>
+                    <span>{d.volume?.score ?? 0}</span>
+                    <span>{d.pattern?.score ?? 0}</span>
+                    <span>{d.quality?.score ?? 0}</span>
+                    <span>{d.sector?.score ?? 0}</span>
+                  </div>
+                </td>
+                <td className="left">
+                  {item.penalties?.length ? (
+                    <div className="fbws-penalties">
+                      {item.penalties.map((p) => (
+                        <span key={p.key} className="fbws-penalty">{p.label} {p.points}</span>
+                      ))}
+                    </div>
+                  ) : (
+                    <span style={{ color: "#94a3b8" }}>—</span>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
   );
 }
 
-export default function FirstBoardWatchScore({ date, keyword = "", onSelectStock }) {
+export default function FirstBoardWatchScore({ date, keyword = "", selectedCode = "", onSelectStock }) {
   const [payload, setPayload] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [filterMode, setFilterMode] = useState("qualified");
+  const [sortBy, setSortBy] = useState("score");
+  const [layoutMode, setLayoutMode] = useState("cards");
+  const [showRules, setShowRules] = useState(false);
   const [showBelow, setShowBelow] = useState(false);
   const [showFiltered, setShowFiltered] = useState(false);
 
@@ -205,9 +291,41 @@ export default function FirstBoardWatchScore({ date, keyword = "", onSelectStock
       .some((v) => String(v || "").toLowerCase().includes(kw));
   };
 
+  const sortItems = (list) => {
+    const arr = [...list];
+    if (sortBy === "pattern") return arr.sort((a, b) => (b.dimensions?.pattern?.score || 0) - (a.dimensions?.pattern?.score || 0) || b.totalScore - a.totalScore);
+    if (sortBy === "volume") return arr.sort((a, b) => (b.dimensions?.volume?.score || 0) - (a.dimensions?.volume?.score || 0) || b.totalScore - a.totalScore);
+    if (sortBy === "circMv") return arr.sort((a, b) => (a.metrics?.circMvYi ?? Infinity) - (b.metrics?.circMvYi ?? Infinity));
+    if (sortBy === "turnover") return arr.sort((a, b) => (b.metrics?.turnoverPct ?? -1) - (a.metrics?.turnoverPct ?? -1));
+    return arr.sort((a, b) => b.totalScore - a.totalScore || (b.dimensions?.pattern?.score || 0) - (a.dimensions?.pattern?.score || 0));
+  };
+
+  const { gradeA, gradeB, combinedQualified, below, filtered } = useMemo(() => {
+    const rawA = (payload?.gradeA || []).filter(matchKw);
+    const rawB = (payload?.gradeB || []).filter(matchKw);
+    const rawBelow = (payload?.belowThreshold || []).filter(matchKw);
+    const rawFiltered = (payload?.filteredOut || []).filter(matchKw);
+    const matchFilter = (item) => {
+      if (filterMode === "A") return item.grade === "A";
+      if (filterMode === "B") return item.grade === "B";
+      if (filterMode === "patternB") return item.patternType === "B";
+      if (filterMode === "patternA") return item.patternType === "A";
+      return true;
+    };
+    const nextA = filterMode === "B" ? [] : sortItems(rawA.filter(matchFilter));
+    const nextB = filterMode === "A" ? [] : sortItems(rawB.filter(matchFilter));
+    return {
+      gradeA: nextA,
+      gradeB: nextB,
+      combinedQualified: sortItems([...nextA, ...nextB]),
+      below: sortItems(rawBelow),
+      filtered: rawFiltered,
+    };
+  }, [payload, kw, filterMode, sortBy]);
+
   if (loading) {
     return (
-      <div style={{ padding: 36, textAlign: "center", color: "#64748b", background: "#fff", borderRadius: 12, border: "1px solid #d8e0e8" }}>
+      <div className="fbws-empty">
         正在计算主板首板观察评分（聚合近 65 日日线与流通市值）…
       </div>
     );
@@ -220,102 +338,191 @@ export default function FirstBoardWatchScore({ date, keyword = "", onSelectStock
     );
   }
 
-  const gradeA = (payload?.gradeA || []).filter(matchKw);
-  const gradeB = (payload?.gradeB || []).filter(matchKw);
-  const below = (payload?.belowThreshold || []).filter(matchKw);
-  const filtered = (payload?.filteredOut || []).filter(matchKw);
   const s = payload?.summary || {};
 
   return (
-    <div style={{ display: "grid", gap: 14 }}>
-      {/* Summary bar */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10 }}>
-        {[
-          { label: "A级重点观察 (≥80分)", value: s.gradeACount ?? 0, fg: "#b91c1c", bg: "#fef2f2", bd: "#fecaca" },
-          { label: "B级备选观察 (65~79分)", value: s.gradeBCount ?? 0, fg: "#b45309", bg: "#fffbeb", bd: "#fde68a" },
-          { label: "主板首板总数", value: s.mainBoardFirstBoardCount ?? 0, fg: "#0f172a", bg: "#fff", bd: "#e2e8f0" },
-          { label: "未入选 / 门槛过滤", value: `${s.belowThresholdCount ?? 0} / ${s.filteredOutCount ?? 0}`, fg: "#475569", bg: "#f8fafc", bd: "#e2e8f0" },
-        ].map((card) => (
-          <div key={card.label} style={{ padding: "12px 14px", borderRadius: 10, background: card.bg, border: `1px solid ${card.bd}` }}>
-            <div style={{ fontSize: 12, color: "#64748b" }}>{card.label}</div>
-            <div style={{ fontSize: 22, fontWeight: 800, color: card.fg, marginTop: 2, fontVariantNumeric: "tabular-nums" }}>{card.value}</div>
+    <div className="fbws-root">
+      <div className="fbws-toolbar">
+        <div className="fbws-stats-strip">
+          <div className="fbws-stat">
+            <span className="fbws-stat-label">A级重点</span>
+            <span className="fbws-stat-value is-a">{s.gradeACount ?? 0}</span>
           </div>
-        ))}
-      </div>
-
-      {/* Rules banner */}
-      <div style={{ padding: "8px 12px", borderRadius: 8, background: "#f8fafc", border: "1px solid #e2e8f0", fontSize: 12, color: "#475569" }}>
-        观察评分 V{payload?.version} · 规则：<b>仅主板 10cm</b> · 流通市值 <b>30~300 亿</b> · 权重：低位 25 / 先期量能 25 / 形态 25（形态B首板蓄势优先）/ 首板质量 15 / 板块助攻 10 · <i>未启用高位加速股硬排除，暂未接入买入评分</i> · 点击股票名查看日 K 线
-      </div>
-
-      {/* Grade A */}
-      <div style={{ display: "grid", gap: 10 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 14, fontWeight: 700, color: "#b91c1c" }}>
-          <Sparkles size={16} />
-          A 级重点观察（{gradeA.length} 只 · ≥80 分）
+          <div className="fbws-stat">
+            <span className="fbws-stat-label">B级备选</span>
+            <span className="fbws-stat-value is-b">{s.gradeBCount ?? 0}</span>
+          </div>
+          <div className="fbws-stat">
+            <span className="fbws-stat-label">主板首板</span>
+            <span className="fbws-stat-value">{s.mainBoardFirstBoardCount ?? 0}</span>
+          </div>
+          <div className="fbws-stat">
+            <span className="fbws-stat-label">未入选 / 过滤</span>
+            <span className="fbws-stat-value is-muted">{s.belowThresholdCount ?? 0} / {s.filteredOutCount ?? 0}</span>
+          </div>
         </div>
-        {gradeA.length === 0 ? (
-          <div style={{ padding: 20, textAlign: "center", color: "#64748b", background: "#fff", borderRadius: 10, border: "1px solid #e2e8f0", fontSize: 13 }}>
-            当日暂无 A 级重点观察标的。
-          </div>
-        ) : (
-          <div style={{ display: "grid", gap: 10 }}>
-            {gradeA.map((item) => <ScoreCard key={item.code} item={item} onSelectStock={onSelectStock} />)}
-          </div>
-        )}
-      </div>
 
-      {/* Grade B */}
-      <div style={{ display: "grid", gap: 10 }}>
-        <div style={{ fontSize: 14, fontWeight: 700, color: "#b45309" }}>
-          B 级备选观察（{gradeB.length} 只 · 65~79 分）
+        <div className="fbws-controls">
+          <div className="fbws-seg" role="tablist" aria-label="观察池筛选">
+            {[
+              { key: "qualified", label: "全部入选" },
+              { key: "A", label: "仅A级" },
+              { key: "B", label: "仅B级" },
+              { key: "patternB", label: "形态B" },
+              { key: "patternA", label: "形态A" },
+            ].map((opt) => (
+              <button
+                key={opt.key}
+                type="button"
+                className={`fbws-seg-btn ${filterMode === opt.key ? "active" : ""}`}
+                onClick={() => setFilterMode(opt.key)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <select
+            className="fbws-select"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value)}
+            aria-label="排序方式"
+          >
+            {Object.entries(SORT_LABELS).map(([key, label]) => (
+              <option key={key} value={key}>{label}</option>
+            ))}
+          </select>
+
+          <div className="fbws-seg" aria-label="视图切换">
+            <button
+              type="button"
+              className={`fbws-seg-btn ${layoutMode === "cards" ? "active" : ""}`}
+              onClick={() => setLayoutMode("cards")}
+            >
+              <LayoutGrid size={13} /> 卡片
+            </button>
+            <button
+              type="button"
+              className={`fbws-seg-btn ${layoutMode === "table" ? "active" : ""}`}
+              onClick={() => setLayoutMode("table")}
+            >
+              <List size={13} /> 表格
+            </button>
+          </div>
+
+          <button
+            type="button"
+            className={`fbws-rules-btn ${showRules ? "active" : ""}`}
+            onClick={() => setShowRules((v) => !v)}
+          >
+            <Info size={13} /> 规则说明
+          </button>
         </div>
-        {gradeB.length === 0 ? (
-          <div style={{ padding: 20, textAlign: "center", color: "#64748b", background: "#fff", borderRadius: 10, border: "1px solid #e2e8f0", fontSize: 13 }}>
-            当日暂无 B 级备选观察标的。
-          </div>
-        ) : (
-          <div style={{ display: "grid", gap: 10 }}>
-            {gradeB.map((item) => <ScoreCard key={item.code} item={item} onSelectStock={onSelectStock} />)}
-          </div>
-        )}
       </div>
 
-      {/* Collapsible below threshold */}
-      <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 10, overflow: "hidden" }}>
-        <button
-          type="button"
-          onClick={() => setShowBelow((v) => !v)}
-          style={{ width: "100%", padding: "10px 14px", border: "none", background: "#f8fafc", display: "flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 600, color: "#334155", cursor: "pointer" }}
-        >
+      {showRules && (
+        <div className="fbws-rules-drawer">
+          <span><b>版本：</b>观察评分 V{payload?.version}</span>
+          <span><b>范围：</b>沪深主板 10cm 首板 · 流通市值 30~300 亿</span>
+          <span><b>权重：</b>低位安全 25 · 先期量能 25 · 形态匹配 25（形态B首板蓄势优先）· 首板质量 15 · 板块助攻 10</span>
+          <span><b>分级：</b>A 级重点（≥80 分）· B 级备选（65~79 分）</span>
+          <span><b>说明：</b>未启用高位加速股硬排除，暂未接入买入评分；点击股票名可在右侧查看历史日 K 线。</span>
+        </div>
+      )}
+
+      {layoutMode === "table" ? (
+        combinedQualified.length === 0 ? (
+          <div className="fbws-empty">当前筛选条件下暂无符合要求的观察标的。</div>
+        ) : (
+          <ScoreTable items={combinedQualified} selectedCode={selectedCode} onSelectStock={onSelectStock} />
+        )
+      ) : (
+        <>
+          {filterMode !== "B" && (
+            <section className="fbws-section">
+              <div className="fbws-section-head">
+                <div className="fbws-section-title">
+                  <span className="fbws-dot is-a" />
+                  A 级重点观察
+                  <span className="fbws-section-count">{gradeA.length} 只 · ≥80 分</span>
+                </div>
+              </div>
+              {gradeA.length === 0 ? (
+                <div className="fbws-empty">当前筛选条件下暂无 A 级重点观察标的。</div>
+              ) : (
+                <div className="fbws-grid">
+                  {gradeA.map((item) => (
+                    <ScoreCard key={item.code} item={item} selectedCode={selectedCode} onSelectStock={onSelectStock} />
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {filterMode !== "A" && (
+            <section className="fbws-section">
+              <div className="fbws-section-head">
+                <div className="fbws-section-title">
+                  <span className="fbws-dot is-b" />
+                  B 级备选观察
+                  <span className="fbws-section-count">{gradeB.length} 只 · 65~79 分</span>
+                </div>
+              </div>
+              {gradeB.length === 0 ? (
+                <div className="fbws-empty">当前筛选条件下暂无 B 级备选观察标的。</div>
+              ) : (
+                <div className="fbws-grid">
+                  {gradeB.map((item) => (
+                    <ScoreCard key={item.code} item={item} selectedCode={selectedCode} onSelectStock={onSelectStock} />
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+        </>
+      )}
+
+      <div className="fbws-collapse">
+        <button type="button" className="fbws-collapse-btn" onClick={() => setShowBelow((v) => !v)}>
           {showBelow ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
           65 分以下主板首板（{below.length} 只）
         </button>
         {showBelow && (
-          <div style={{ padding: 12, display: "grid", gap: 10 }}>
-            {below.length === 0 ? <div style={{ color: "#64748b", fontSize: 12.5 }}>无</div> : below.map((item) => <ScoreCard key={item.code} item={item} onSelectStock={onSelectStock} />)}
+          <div className="fbws-collapse-body">
+            {below.length === 0 ? (
+              <div style={{ color: "#64748b", fontSize: 12.5 }}>无</div>
+            ) : layoutMode === "table" ? (
+              <ScoreTable items={below} selectedCode={selectedCode} onSelectStock={onSelectStock} />
+            ) : (
+              <div className="fbws-grid">
+                {below.map((item) => (
+                  <ScoreCard key={item.code} item={item} selectedCode={selectedCode} onSelectStock={onSelectStock} />
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>
 
-      {/* Collapsible filtered out */}
-      <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 10, overflow: "hidden" }}>
-        <button
-          type="button"
-          onClick={() => setShowFiltered((v) => !v)}
-          style={{ width: "100%", padding: "10px 14px", border: "none", background: "#f8fafc", display: "flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 600, color: "#64748b", cursor: "pointer" }}
-        >
+      <div className="fbws-collapse">
+        <button type="button" className="fbws-collapse-btn" onClick={() => setShowFiltered((v) => !v)}>
           {showFiltered ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
           <Filter size={13} />
           未通过硬性门槛（{filtered.length} 只）
         </button>
         {showFiltered && (
-          <div style={{ padding: 12, display: "flex", flexWrap: "wrap", gap: 8 }}>
-            {filtered.length === 0 ? <div style={{ color: "#64748b", fontSize: 12.5 }}>无</div> : filtered.map((item) => (
-              <span key={item.code} style={{ padding: "4px 9px", borderRadius: 7, background: "#f1f5f9", color: "#475569", fontSize: 12 }}>
-                <b>{item.name}</b> ({item.code}) · {item.filterReason}
-              </span>
-            ))}
+          <div className="fbws-collapse-body">
+            {filtered.length === 0 ? (
+              <div style={{ color: "#64748b", fontSize: 12.5 }}>无</div>
+            ) : (
+              <div className="fbws-filtered-list">
+                {filtered.map((item) => (
+                  <span key={item.code} className="fbws-filtered-chip">
+                    <b style={{ color: "#0f172a" }}>{item.name}</b> ({item.code}) · {item.filterReason}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>

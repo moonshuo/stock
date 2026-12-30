@@ -601,28 +601,32 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
                 </button>
               );
             })}
-            <span style={{ width: 1, height: 16, background: "#e2e8f0", margin: "0 4px" }} />
-            {["ALL", "10cm", "20cm", "30cm"].map((b) => {
-              const active = boardFilter === b;
-              return (
-                <button
-                  key={b}
-                  type="button"
-                  onClick={() => setBoardFilter(b)}
-                  style={{
-                    padding: "4px 10px",
-                    borderRadius: 6,
-                    border: active ? "1px solid #0f172a" : "1px solid #cbd5e1",
-                    background: active ? "#0f172a" : "#fff",
-                    color: active ? "#fff" : "#475569",
-                    fontSize: 12,
-                    cursor: "pointer",
-                  }}
-                >
-                  {b === "ALL" ? "全部板块" : b}
-                </button>
-              );
-            })}
+            {viewMode !== "watch-score" && (
+              <>
+                <span style={{ width: 1, height: 16, background: "#e2e8f0", margin: "0 4px" }} />
+                {["ALL", "10cm", "20cm", "30cm"].map((b) => {
+                  const active = boardFilter === b;
+                  return (
+                    <button
+                      key={b}
+                      type="button"
+                      onClick={() => setBoardFilter(b)}
+                      style={{
+                        padding: "4px 10px",
+                        borderRadius: 6,
+                        border: active ? "1px solid #0f172a" : "1px solid #cbd5e1",
+                        background: active ? "#0f172a" : "#fff",
+                        color: active ? "#fff" : "#475569",
+                        fontSize: 12,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {b === "ALL" ? "全部板块" : b}
+                    </button>
+                  );
+                })}
+              </>
+            )}
           </div>
           <div style={{ position: "relative", minWidth: 230 }}>
             <Search size={14} style={{ position: "absolute", left: 9, top: 8, color: "#94a3b8" }} />
@@ -689,7 +693,7 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
       )}
 
       {viewMode === "watch-score" ? (
-        <FirstBoardWatchScore date={date || data?.date || ""} keyword={keyword} onSelectStock={setSelectedStock} />
+        <FirstBoardWatchScore date={date || data?.date || ""} keyword={keyword} selectedCode={selectedStock?.code || ""} onSelectStock={setSelectedStock} />
       ) : loading ? (
         <div style={{ padding: 36, textAlign: "center", color: "#64748b", background: "#fff", borderRadius: 12, border: "1px solid #d8e0e8" }}>
           正在加载首板涨停与题材归类…
