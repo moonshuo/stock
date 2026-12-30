@@ -47,12 +47,18 @@ export async function GET(request) {
 
     const dateParam = (searchParams.get("date") || "").trim();
     const mode = (searchParams.get("mode") || "auto").trim();
+    const saveSnapshot = searchParams.get("save") === "1";
+    const forceSave = searchParams.get("forceSave") === "1";
+    const snapshotSource = (searchParams.get("source") || "live").trim();
     const isForceLive = mode === "live";
 
     const payload = await computeSingleDayBuyScore({
       dateParam,
       mode,
       includeAllWatch,
+      saveSnapshot,
+      snapshotSource,
+      forceSave,
     });
     const body = JSON.stringify(payload);
 

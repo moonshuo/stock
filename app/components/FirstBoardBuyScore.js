@@ -457,7 +457,11 @@ export default function FirstBoardBuyScore({
             <span className="fbbs-date-pill">
               观察池 <b>{payload.watchDate}</b> → 竞价买入 <b>{payload.signalDate}</b>
               <span className={`fbbs-mode-dot ${payload.mode === "live" ? "is-live" : ""}`}>
-                {payload.mode === "live" ? "实时竞价" : "历史复盘"}
+                {payload.snapshotSource === "scheduled_0930"
+                  ? `09:30 自动快照${payload.capturedAt ? ` (${new Date(payload.capturedAt).toLocaleTimeString("zh-CN", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hour12: false })})` : ""}`
+                  : payload.mode === "live"
+                    ? "实时竞价"
+                    : "历史复盘"}
               </span>
             </span>
           )}
@@ -560,6 +564,7 @@ export default function FirstBoardBuyScore({
           <span><b>多空口径：</b>取昨日统一并集池（产业二级板块 + 自定义题材并集）的 <b>前 30% 空头</b> 与 <b>前 30% 多头</b>。</span>
           <span><b>权重分配：</b>空头弱转强 <b>30</b>（昨日无空头 = 强一致防兑现，给低分 <b>6/30</b>）· 多头高开共振 <b>25</b>（幅度15+红开覆盖率10）· 自身竞价 <b>25</b> · 昨日观察底子 <b>20</b>。</span>
           <span><b>风控分级：</b>核心空头核按钮 -15 / 核心多头掉队 -12 / 自身大低开 -15；S 级≥80 · A 级 68~79 · B 级 55~67 · C 级&lt;55。</span>
+          <span><b>自动定时：</b>每个交易日早盘 <b>09:30（北京时间）</b> 自动拉取竞价并落盘快照，防止盘中成交稀释竞价量比；打开页面直接秒显当日快照。</span>
         </div>
       )}
 
