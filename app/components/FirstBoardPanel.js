@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Flame, RefreshCw, Search, FolderPlus, Layers, ChevronDown, ChevronRight, X, CheckCircle2, Inbox, Tag, Plus } from "lucide-react";
 import { StockDays } from "./TopicQuotes";
+import FirstBoardWatchScore from "./FirstBoardWatchScore";
 
 const NEW_TOPIC_VALUE = "__NEW_TOPIC__";
 const TOPIC_DOT_COLORS = ["#3656c6", "#0f9d76", "#d97706", "#7c3aed", "#e11d48", "#0284c7", "#16a34a", "#ea580c"];
@@ -577,6 +578,7 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
               { key: "all", label: `全部 (${summary?.firstBoardCount ?? 0})` },
               { key: "classified", label: `已归类题材 (${summary?.classifiedCount ?? 0})` },
               { key: "unclassified", label: `未分类题材库 (${summary?.unclassifiedCount ?? 0})` },
+              { key: "watch-score", label: "一进二观察评分" },
             ].map((tab) => {
               const active = viewMode === tab.key;
               return (
@@ -686,7 +688,9 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
         </div>
       )}
 
-      {loading ? (
+      {viewMode === "watch-score" ? (
+        <FirstBoardWatchScore date={date || data?.date || ""} keyword={keyword} onSelectStock={setSelectedStock} />
+      ) : loading ? (
         <div style={{ padding: 36, textAlign: "center", color: "#64748b", background: "#fff", borderRadius: 12, border: "1px solid #d8e0e8" }}>
           正在加载首板涨停与题材归类…
         </div>
