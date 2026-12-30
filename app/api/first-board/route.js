@@ -199,6 +199,17 @@ function findNodeById(node, targetId) {
   return null;
 }
 
+function findNodePath(root, targetId, trail = []) {
+  for (const child of root?.children || []) {
+    if (child.node_type !== "text") continue;
+    const nextTrail = [...trail, String(child.title || "").trim()].filter(Boolean);
+    if (child.id === targetId) return nextTrail.join(" / ");
+    const nested = findNodePath(child, targetId, nextTrail);
+    if (nested) return nested;
+  }
+  return "";
+}
+
 function topicContainsCode(node, code) {
   if (node.node_type === "stock" && normalizeCode(node.stock_code) === code) return true;
   for (const child of node.children || []) {
@@ -450,6 +461,8 @@ export async function POST(request) {
       }
 
       writeCustomTopicsAtomic(topics);
+      const { topicOptions } = buildTopicIndex({ topics });
+      const destSubPath = destNode === topicNode ? "" : findNodePath(topicNode, destNode.id) || destNode.title;
       return NextResponse.json({
         ok: true,
         alreadyExisted,
@@ -458,6 +471,8 @@ export async function POST(request) {
         topicId: topicNode.id,
         topicTitle: topicNode.title,
         destTitle: destNode === topicNode ? "" : destNode.title,
+        destSubPath,
+        topicOptions,
       });
     }
 
@@ -500,6 +515,7 @@ export async function POST(request) {
         addedCount,
         topicId: parkedRoot.id,
         topicTitle: parkedRoot.title,
+        parkedCodes: [...parkedUnclassifiedSet],
       });
     }
 

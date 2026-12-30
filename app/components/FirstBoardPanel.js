@@ -1,10 +1,32 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw, Search, FolderPlus, Layers, ChevronDown, ChevronRight, X, CheckCircle2, Inbox, Tag, Plus } from "lucide-react";
 import { StockDays } from "./TopicQuotes";
 
 const NEW_TOPIC_VALUE = "__NEW_TOPIC__";
+const TOPIC_DOT_COLORS = ["#3656c6", "#0f9d76", "#d97706", "#7c3aed", "#e11d48", "#0284c7", "#16a34a", "#ea580c"];
+
+function findScrollParent(el) {
+  let node = el?.parentElement || null;
+  while (node && node !== document.body && node !== document.documentElement) {
+    const oy = window.getComputedStyle(node).overflowY;
+    if ((oy === "auto" || oy === "scroll") && node.scrollHeight > node.clientHeight) {
+      return node;
+    }
+    node = node.parentElement;
+  }
+  return null;
+}
+
+function topicDotColor(title) {
+  const s = String(title || "");
+  let hash = 0;
+  for (let i = 0; i < s.length; i += 1) {
+    hash = (hash * 31 + s.charCodeAt(i)) >>> 0;
+  }
+  return TOPIC_DOT_COLORS[hash % TOPIC_DOT_COLORS.length];
+}
 
 function fmtNum(val, digits = 2) {
   return Number.isFinite(Number(val)) ? Number(val).toFixed(digits) : "-";
@@ -30,6 +52,9 @@ export default function FirstBoardPanel({ stocks = [] }) {
   const [showContinuous, setShowContinuous] = useState(false);
   const [selectedStock, setSelectedStock] = useState(null);
   const [hoveredCode, setHoveredCode] = useState("");
+  const [activeTopicId, setActiveTopicId] = useState("");
+  const [sidebarTopicQuery, setSidebarTopicQuery] = useState("");
+  const unclassifiedCardRef = useRef(null);
 
   // 弹窗归类状态
   const [classifyTarget, setClassifyTarget] = useState(null);
@@ -105,6 +130,24 @@ export default function FirstBoardPanel({ stocks = [] }) {
     setModalError("");
   }
 
+  function applyDataWithAnchor(updater) {
+    const anchorEl = unclassifiedCardRef.current;
+    const prevTop = anchorEl ? anchorEl.getBoundingClientRect().top : null;
+    const scrollParent = anchorEl ? findScrollParent(anchorEl) : null;
+    setData(updater);
+    if (anchorEl && prevTop !== null) {
+      window.requestAnimationFrame(() => {
+        if (!unclassifiedCardRef.current) return;
+        const nextTop = unclassifiedCardRef.current.getBoundingClientRect().top;
+        const delta = nextTop - prevTop;
+        if (Math.abs(delta) > 0.5) {
+          if (scrollParent) scrollParent.scrollTop += delta;
+          else window.scrollBy(0, delta);
+        }
+      });
+    }
+  }
+
   async function handleConfirmClassify() {
     if (!classifyTarget) return;
     const isNew = modalTopicId === NEW_TOPIC_VALUE;
@@ -117,6 +160,7 @@ export default function FirstBoardPanel({ stocks = [] }) {
       return;
     }
 
+    const target = classifyTarget;
     setSubmitting(true);
     setModalError("");
     setNotice("");
@@ -126,8 +170,8 @@ export default function FirstBoardPanel({ stocks = [] }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "classify",
-          code: classifyTarget.code,
-          name: classifyTarget.name,
+          code: target.code,
+          name: target.name,
           topicId: isNew ? "" : modalTopicId,
           subNodeId: isNew ? "" : modalSubNodeId || "",
           newTopicTitle: isNew ? modalNewTitle.trim() : "",
@@ -135,11 +179,85 @@ export default function FirstBoardPanel({ stocks = [] }) {
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`);
+
+      const matchedSubPath = json.destSubPath || json.destTitle || "";
+      const topicHit = {
+        topicId: json.topicId,
+        topicTitle: json.topicTitle,
+        subPath: matchedSubPath,
+      };
+
+      let updatedSelected = null;
+      applyDataWithAnchor((prev) => {
+        if (!prev) return prev;
+        const prevUnclassified = prev.unclassifiedStocks || [];
+        const removedStock = prevUnclassified.find((s) => s.code === target.code);
+        const nextUnclassified = prevUnclassified.filter((s) => s.code !== target.code);
+        const wasUnclassified = Boolean(removedStock);
+
+        const baseStock = removedStock || target;
+        const existingTopics = Array.isArray(baseStock.topics) ? baseStock.topics : [];
+        const hasTopicHit = existingTopics.some((t) => t.topicId === json.topicId);
+        const nextTopics = hasTopicHit
+          ? existingTopics.map((t) => (t.topicId === json.topicId ? { ...t, subPath: matchedSubPath || t.subPath } : t))
+          : [...existingTopics, topicHit];
+
+        const nextStock = {
+          ...baseStock,
+          topics: nextTopics,
+          matchedSubPath,
+          inUnclassifiedTopicNode: false,
+        };
+        if (selectedStock?.code === target.code) updatedSelected = nextStock;
+
+        const nextGroups = (prev.classifiedGroups || []).map((g) => ({
+          ...g,
+          stocks: [...(g.stocks || [])],
+        }));
+        let group = nextGroups.find((g) => g.topicId === json.topicId);
+        if (!group) {
+          group = {
+            topicId: json.topicId,
+            topicTitle: json.topicTitle,
+            count: 0,
+            totalAmountYi: 0,
+            stocks: [],
+          };
+          nextGroups.push(group);
+        }
+        if (!group.stocks.some((s) => s.code === target.code)) {
+          group.stocks.push(nextStock);
+          group.stocks.sort((a, b) => (b.amount || 0) - (a.amount || 0));
+        }
+        group.count = group.stocks.length;
+        group.totalAmountYi = Number(group.stocks.reduce((sum, s) => sum + (s.amountYi || 0), 0).toFixed(2));
+        nextGroups.sort((a, b) => b.count - a.count || b.totalAmountYi - a.totalAmountYi);
+
+        const nextContinuous = (prev.continuousBoards || []).map((s) =>
+          s.code === target.code ? { ...s, topics: nextTopics, inUnclassifiedTopicNode: false } : s,
+        );
+
+        const prevSummary = prev.summary || {};
+        return {
+          ...prev,
+          topicOptions: Array.isArray(json.topicOptions) ? json.topicOptions : prev.topicOptions,
+          classifiedGroups: nextGroups,
+          unclassifiedStocks: nextUnclassified,
+          continuousBoards: nextContinuous,
+          summary: {
+            ...prevSummary,
+            classifiedCount: (prevSummary.classifiedCount ?? 0) + (wasUnclassified ? 1 : 0),
+            classifiedTopicCount: nextGroups.length,
+            unclassifiedCount: nextUnclassified.length,
+          },
+        };
+      });
+
+      if (updatedSelected) setSelectedStock(updatedSelected);
       setNotice(
-        `已将 ${classifyTarget.name}(${classifyTarget.code}) 归类至「${json.topicTitle}${json.destTitle ? ` / ${json.destTitle}` : ""}」`,
+        `已将 ${target.name}(${target.code}) 归类至「${json.topicTitle}${json.destTitle ? ` / ${json.destTitle}` : ""}」`,
       );
       closeClassifyModal();
-      await loadFirstBoards(data?.date || date, false);
     } catch (err) {
       setModalError(err.message || "归类失败");
     } finally {
@@ -164,12 +282,26 @@ export default function FirstBoardPanel({ stocks = [] }) {
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`);
+      const parkedSet = new Set(
+        Array.isArray(json.parkedCodes) ? json.parkedCodes : list.map((s) => s.code),
+      );
+      setData((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          unclassifiedStocks: (prev.unclassifiedStocks || []).map((s) =>
+            parkedSet.has(s.code) ? { ...s, inUnclassifiedTopicNode: true } : s,
+          ),
+        };
+      });
+      if (selectedStock && parkedSet.has(selectedStock.code)) {
+        setSelectedStock((prev) => (prev ? { ...prev, inUnclassifiedTopicNode: true } : prev));
+      }
       setNotice(
         json.addedCount > 0
           ? `已同步 ${json.addedCount} 只股票到自定义题材库的「未分类题材库」`
           : "当前所有未分类首板都已在「未分类题材库」中",
       );
-      await loadFirstBoards(data?.date || date, false);
     } catch (err) {
       setError(err.message || "同步到未分类题材库失败");
     } finally {
@@ -204,6 +336,17 @@ export default function FirstBoardPanel({ stocks = [] }) {
   const filteredUnclassified = useMemo(() => {
     return (data?.unclassifiedStocks || []).filter(matchFilter);
   }, [data, boardFilter, kw]);
+
+  const sidebarGroups = useMemo(() => {
+    const q = sidebarTopicQuery.trim().toLowerCase();
+    if (!q) return filteredGroups;
+    return filteredGroups.filter((g) => g.topicTitle.toLowerCase().includes(q));
+  }, [filteredGroups, sidebarTopicQuery]);
+
+  const selectedGroup = useMemo(() => {
+    if (!sidebarGroups.length) return null;
+    return sidebarGroups.find((g) => g.topicId === activeTopicId) || sidebarGroups[0];
+  }, [sidebarGroups, activeTopicId]);
 
   const summary = data?.summary;
   const topicOptions = data?.topicOptions || [];
@@ -478,91 +621,224 @@ export default function FirstBoardPanel({ stocks = [] }) {
                   当前筛选条件下暂无已归类的首板股票。
                 </div>
               ) : (
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(460px, 1fr))", gap: 12 }}>
-                  {filteredGroups.map((group) => (
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "230px minmax(0, 1fr)",
+                    background: "#fff",
+                    border: "1px solid #dfe5f0",
+                    borderRadius: 12,
+                    overflow: "hidden",
+                    minHeight: 280,
+                  }}
+                >
+                  {/* 左侧题材侧边栏（对齐自定义题材库视觉） */}
+                  <aside
+                    aria-label="已归类题材侧边栏"
+                    style={{
+                      borderRight: "1px solid #dfe5f0",
+                      background: "#fafbfe",
+                      display: "flex",
+                      flexDirection: "column",
+                      minWidth: 0,
+                    }}
+                  >
                     <div
-                      key={group.topicId}
                       style={{
-                        background: "#fff",
-                        border: "1px solid #d8e0e8",
-                        borderRadius: 12,
-                        overflow: "hidden",
+                        padding: "10px 12px 8px",
+                        borderBottom: "1px solid #eef2f6",
                         display: "flex",
-                        flexDirection: "column",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        fontSize: 13,
+                        color: "#1c2b43",
                       }}
                     >
-                      <div
-                        style={{
-                          padding: "10px 14px",
-                          background: "#f8fafc",
-                          borderBottom: "1px solid #e2e8f0",
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                        }}
-                      >
-                        <div style={{ fontWeight: 700, color: "#0f172a", fontSize: 14.5 }}>{group.topicTitle}</div>
-                        <div style={{ fontSize: 12, color: "#475569", display: "flex", gap: 10 }}>
-                          <span>
-                            首板 <b style={{ color: "#dc2626" }}>{group.filteredCount}</b> 只
-                          </span>
-                          <span>成交额 <b>{fmtNum(group.filteredAmountYi)}</b> 亿</span>
-                        </div>
-                      </div>
-                      <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
-                        <thead>
-                          <tr style={{ color: "#64748b", borderBottom: "1px solid #f1f5f9", textAlign: "right" }}>
-                            <th style={{ padding: "6px 12px", textAlign: "left" }}>股票</th>
-                            <th style={{ padding: "6px 8px", textAlign: "center" }}>板块</th>
-                            <th style={{ padding: "6px 8px" }}>涨幅</th>
-                            <th style={{ padding: "6px 8px" }}>最新价</th>
-                            <th style={{ padding: "6px 12px" }}>成交额(亿)</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {group.stocks.map((s) => {
-                            const b = boardBadgeStyle(s.limitType);
-                            return (
-                              <tr key={`${group.topicId}-${s.code}`} style={{ borderBottom: "1px solid #f8fafc", textAlign: "right" }}>
-                                <td style={{ padding: "7px 12px", textAlign: "left" }}>
-                                  <button
-                                    type="button"
-                                    onClick={() => setSelectedStock(s)}
-                                    style={{
-                                      background: "none",
-                                      border: "none",
-                                      padding: 0,
-                                      color: "#1d4ed8",
-                                      fontWeight: 600,
-                                      cursor: "pointer",
-                                      textDecoration: "underline",
-                                      textUnderlineOffset: 2,
-                                    }}
-                                  >
-                                    {s.name}
-                                  </button>
-                                  <span style={{ color: "#64748b", fontFamily: "monospace", marginLeft: 5, fontSize: 11.5 }}>{s.code}</span>
-                                  {(s.matchedSubPath || s.sectorHint) && (
-                                    <div style={{ color: "#94a3b8", fontSize: 11, marginTop: 1 }}>
-                                      {[s.matchedSubPath, s.sectorHint].filter(Boolean).join(" · ")}
-                                    </div>
-                                  )}
-                                </td>
-                                <td style={{ padding: "7px 8px", textAlign: "center" }}>
-                                  <span style={{ padding: "1px 6px", borderRadius: 999, background: b.bg, color: b.fg, border: `1px solid ${b.border}`, fontSize: 11, fontWeight: 600 }}>
-                                    {s.limitType}
-                                  </span>
-                                </td>
-                                <td style={{ padding: "7px 8px", color: "#dc2626", fontWeight: 600 }}>+{fmtNum(s.changePct)}%</td>
-                                <td style={{ padding: "7px 8px" }}>{fmtNum(s.price)}</td>
-                                <td style={{ padding: "7px 12px" }}>{fmtNum(s.amountYi)}</td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
+                      <strong>已归类题材</strong>
+                      <span style={{ color: "#647490", fontSize: 12 }}>{filteredGroups.length}</span>
                     </div>
-                  ))}
+                    <div style={{ padding: "8px 10px" }}>
+                      <div style={{ position: "relative" }}>
+                        <Search size={13} style={{ position: "absolute", left: 8, top: 8, color: "#94a3b8" }} />
+                        <input
+                          value={sidebarTopicQuery}
+                          onChange={(e) => setSidebarTopicQuery(e.target.value)}
+                          placeholder="搜索题材"
+                          style={{
+                            width: "100%",
+                            padding: "5px 8px 5px 26px",
+                            borderRadius: 7,
+                            border: "1px solid #dfe5f0",
+                            background: "#fff",
+                            fontSize: 12.5,
+                            boxSizing: "border-box",
+                            outline: "none",
+                          }}
+                        />
+                      </div>
+                    </div>
+                    <div style={{ overflowY: "auto", maxHeight: 420, padding: "2px 8px 10px", display: "grid", gap: 2, alignContent: "start" }}>
+                      {sidebarGroups.length === 0 ? (
+                        <div style={{ padding: "16px 8px", textAlign: "center", color: "#647490", fontSize: 12 }}>
+                          未找到匹配题材
+                        </div>
+                      ) : (
+                        sidebarGroups.map((group, idx) => {
+                          const isSelected = selectedGroup?.topicId === group.topicId;
+                          const dotColor = topicDotColor(group.topicTitle);
+                          return (
+                            <button
+                              key={group.topicId}
+                              type="button"
+                              onClick={() => setActiveTopicId(group.topicId)}
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                gap: 8,
+                                width: "100%",
+                                padding: "8px 10px",
+                                borderRadius: 8,
+                                border: "none",
+                                background: isSelected ? "#edf2ff" : "transparent",
+                                color: isSelected ? "#3656c6" : "#1c2b43",
+                                fontWeight: isSelected ? 600 : 500,
+                                fontSize: 13.5,
+                                cursor: "pointer",
+                                textAlign: "left",
+                              }}
+                            >
+                              <span style={{ display: "inline-flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                                <span
+                                  aria-hidden="true"
+                                  style={{
+                                    width: 7,
+                                    height: 7,
+                                    borderRadius: "50%",
+                                    background: dotColor,
+                                    flexShrink: 0,
+                                  }}
+                                />
+                                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                  {group.topicTitle}
+                                </span>
+                              </span>
+                              <span
+                                style={{
+                                  fontSize: 12,
+                                  color: isSelected ? "#3656c6" : "#647490",
+                                  flexShrink: 0,
+                                  fontVariantNumeric: "tabular-nums",
+                                }}
+                              >
+                                {group.filteredCount} 只
+                              </span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </aside>
+
+                  {/* 右侧股票列表（沿用原有表格设计） */}
+                  <div style={{ minWidth: 0, display: "flex", flexDirection: "column" }}>
+                    {selectedGroup ? (
+                      <>
+                        <div
+                          style={{
+                            padding: "11px 16px",
+                            background: "#f8fafc",
+                            borderBottom: "1px solid #e2e8f0",
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            flexWrap: "wrap",
+                            gap: 8,
+                          }}
+                        >
+                          <div style={{ display: "inline-flex", alignItems: "center", gap: 8, fontWeight: 700, color: "#0f172a", fontSize: 15 }}>
+                            <span
+                              aria-hidden="true"
+                              style={{
+                                width: 8,
+                                height: 8,
+                                borderRadius: "50%",
+                                background: topicDotColor(selectedGroup.topicTitle),
+                                flexShrink: 0,
+                              }}
+                            />
+                            {selectedGroup.topicTitle}
+                          </div>
+                          <div style={{ fontSize: 12.5, color: "#475569", display: "flex", gap: 12 }}>
+                            <span>
+                              首板 <b style={{ color: "#dc2626" }}>{selectedGroup.filteredCount}</b> 只
+                            </span>
+                            <span>
+                              成交额 <b>{fmtNum(selectedGroup.filteredAmountYi)}</b> 亿
+                            </span>
+                          </div>
+                        </div>
+                        <div style={{ overflowX: "auto", maxHeight: 460, overflowY: "auto" }}>
+                          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
+                            <thead>
+                              <tr style={{ color: "#64748b", borderBottom: "1px solid #f1f5f9", textAlign: "right", position: "sticky", top: 0, background: "#fff" }}>
+                                <th style={{ padding: "8px 14px", textAlign: "left" }}>股票</th>
+                                <th style={{ padding: "8px 8px", textAlign: "center" }}>板块</th>
+                                <th style={{ padding: "8px 8px" }}>涨幅</th>
+                                <th style={{ padding: "8px 8px" }}>最新价</th>
+                                <th style={{ padding: "8px 14px" }}>成交额(亿)</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {selectedGroup.stocks.map((s) => {
+                                const b = boardBadgeStyle(s.limitType);
+                                return (
+                                  <tr key={`${selectedGroup.topicId}-${s.code}`} style={{ borderBottom: "1px solid #f8fafc", textAlign: "right" }}>
+                                    <td style={{ padding: "8px 14px", textAlign: "left" }}>
+                                      <button
+                                        type="button"
+                                        onClick={() => setSelectedStock(s)}
+                                        style={{
+                                          background: "none",
+                                          border: "none",
+                                          padding: 0,
+                                          color: "#1d4ed8",
+                                          fontWeight: 600,
+                                          cursor: "pointer",
+                                          textDecoration: "underline",
+                                          textUnderlineOffset: 2,
+                                        }}
+                                      >
+                                        {s.name}
+                                      </button>
+                                      <span style={{ color: "#64748b", fontFamily: "monospace", marginLeft: 5, fontSize: 11.5 }}>{s.code}</span>
+                                      {(s.matchedSubPath || s.sectorHint) && (
+                                        <div style={{ color: "#94a3b8", fontSize: 11, marginTop: 1 }}>
+                                          {[s.matchedSubPath, s.sectorHint].filter(Boolean).join(" · ")}
+                                        </div>
+                                      )}
+                                    </td>
+                                    <td style={{ padding: "8px 8px", textAlign: "center" }}>
+                                      <span style={{ padding: "1px 6px", borderRadius: 999, background: b.bg, color: b.fg, border: `1px solid ${b.border}`, fontSize: 11, fontWeight: 600 }}>
+                                        {s.limitType}
+                                      </span>
+                                    </td>
+                                    <td style={{ padding: "8px 8px", color: "#dc2626", fontWeight: 600 }}>+{fmtNum(s.changePct)}%</td>
+                                    <td style={{ padding: "8px 8px" }}>{fmtNum(s.price)}</td>
+                                    <td style={{ padding: "8px 14px" }}>{fmtNum(s.amountYi)}</td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      </>
+                    ) : (
+                      <div style={{ padding: 28, textAlign: "center", color: "#64748b", fontSize: 13 }}>
+                        请在左侧选择一个题材查看对应首板股票。
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -570,7 +846,7 @@ export default function FirstBoardPanel({ stocks = [] }) {
 
           {/* Unclassified Topic Library */}
           {viewMode !== "classified" && (
-            <div style={{ background: "#fff", border: "1px solid #f59e0b", borderRadius: 12, overflow: "hidden", maxWidth: "100%" }}>
+            <div ref={unclassifiedCardRef} style={{ background: "#fff", border: "1px solid #f59e0b", borderRadius: 12, overflow: "hidden", maxWidth: "100%" }}>
               <div
                 style={{
                   padding: "12px 16px",
