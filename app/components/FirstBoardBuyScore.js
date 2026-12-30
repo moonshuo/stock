@@ -560,7 +560,7 @@ export default function FirstBoardBuyScore({
       {showRules && (
         <div className="fbbs-rules-drawer">
           <span><b>候选来源：</b>昨日（T-1）一进二观察评分入选 A/B 级的主板首板（可勾选包含全部主板首板）。</span>
-          <span><b>参与门槛：</b>只参与 <b>今日竞价涨幅 ≤ 5% 且非一字涨停</b>；高开超 5% 或一字板直接归入「未参与对照」。</span>
+          <span><b>参与门槛：</b>只参与 <b>今日竞价涨幅 ≤ 3% 且非一字涨停</b>；高开超 3% 或一字板直接归入「未参与对照」。</span>
           <span><b>多空口径：</b>取昨日统一并集池（产业二级板块 + 自定义题材并集）的 <b>前 30% 空头</b> 与 <b>前 30% 多头</b>。</span>
           <span><b>权重分配：</b>空头弱转强 <b>30</b>（昨日无空头 = 强一致防兑现，给低分 <b>6/30</b>）· 多头高开共振 <b>25</b>（幅度15+红开覆盖率10）· 自身竞价 <b>25</b> · 昨日观察底子 <b>20</b>。</span>
           <span><b>风控分级：</b>核心空头核按钮 -15 / 核心多头掉队 -12 / 自身大低开 -15；S 级≥80 · A 级 68~79 · B 级 55~67 · C 级&lt;55。</span>
@@ -623,7 +623,7 @@ export default function FirstBoardBuyScore({
             <div className="fbbs-stat"><span>S级强共振</span><b className="is-s">{payload.summary?.gradeSCount ?? 0}</b></div>
             <div className="fbbs-stat"><span>A级可介入</span><b className="is-a">{payload.summary?.gradeACount ?? 0}</b></div>
             <div className="fbbs-stat"><span>B级观察</span><b className="is-b">{payload.summary?.gradeBCount ?? 0}</b></div>
-            <div className="fbbs-stat"><span>高开&gt;5%/一字</span><b className="muted">{payload.summary?.skippedCount ?? 0}</b></div>
+            <div className="fbbs-stat"><span>高开&gt;3%/一字</span><b className="muted">{payload.summary?.skippedCount ?? 0}</b></div>
             {payload.mode === "historical" && saBucket && saBucket.outcomeCount > 0 && (
               <>
                 <div className="fbbs-stat">
@@ -685,7 +685,7 @@ export default function FirstBoardBuyScore({
           <div className="fbbs-collapse">
             <button type="button" className="fbbs-collapse-btn" onClick={() => setShowSkipped((v) => !v)}>
               {showSkipped ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-              竞价高开 &gt; 5% / 一字涨停（按规则不参与 · {singleLists.skip.length} 只）
+              竞价高开 &gt; 3% / 一字涨停（按规则不参与 · {singleLists.skip.length} 只）
             </button>
             {showSkipped && (
               <div className="fbbs-collapse-body">
@@ -709,7 +709,7 @@ export default function FirstBoardBuyScore({
                 { key: "SA", label: "S+A 买点" },
                 { key: "S", label: "仅 S 级" },
                 { key: "ALL", label: "全部信号" },
-                { key: "SKIP", label: "高开>5%/一字对照" },
+                { key: "SKIP", label: "高开>3%/一字对照" },
               ].map((opt) => (
                 <button
                   key={opt.key}
