@@ -6,6 +6,7 @@ const nextConfig = {
   // DuckDB is a native server dependency and must be copied into the
   // standalone runtime instead of being resolved from a build-machine path.
   serverExternalPackages: ["duckdb"],
+  experimental: { webpackMemoryOptimizations: true },
   outputFileTracingIncludes: {
     "/api/daily-market": ["./node_modules/duckdb/**/*"],
   },
