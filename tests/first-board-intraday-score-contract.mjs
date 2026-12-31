@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { scoreIntradayCandidate } from "../lib/first-board-intraday-score.js";
+import { estimateCumulativeAmount } from "../lib/first-board-intraday-service.js";
 
 test("盘中涨幅门槛放宽至 5% 且封死涨停不提示追板", () => {
   const candidate = { code: "603906", name: "龙蟠科技", totalScore: 80, grade: "A", watchAmountYi: 10 };
@@ -102,4 +103,51 @@ test("观察底子分 watchBaseScore 与开盘竞价买入评分口径一致", (
   });
   assert.equal(res.eligible, true);
   assert.equal(res.dimensions.watchBase.score, 13);
+});
+
+test("estimateCumulativeAmount 优先 amount、其次按全天成交额分摊免疫股/手差异、兜底典型价", () => {
+  // 1) 优先 direct amount
+  assert.equal(
+    estimateCumulativeAmount({
+      barsUpTo: [{ open: 10, high: 11, low: 9, close: 10.5, volume: 100, amount: 12345 }],
+      totalBarVol: 500,
+      dailyAmt: 999999,
+      source: "eastmoney",
+    }),
+    12345,
+  );
+  // 2) 新浪(股)与腾讯(手)同一比例下分摊结果一致
+  const sinaAmt = estimateCumulativeAmount({
+    barsUpTo: [{ volume: 250000 }],
+    totalBarVol: 1000000,
+    dailyAmt: 40000000,
+    source: "sina",
+  });
+  const qqAmt = estimateCumulativeAmount({
+    barsUpTo: [{ volume: 2500 }],
+    totalBarVol: 10000,
+    dailyAmt: 40000000,
+    source: "tencent_proxy",
+  });
+  assert.equal(sinaAmt, 10000000);
+  assert.equal(qqAmt, 10000000);
+  // 3) 兜底典型价 (H+L+C)/3 * vol * 单位系数
+  assert.equal(
+    estimateCumulativeAmount({
+      barsUpTo: [{ high: 12, low: 9, close: 9, volume: 1000 }],
+      totalBarVol: 0,
+      dailyAmt: 0,
+      source: "sina",
+    }),
+    10000,
+  );
+  assert.equal(
+    estimateCumulativeAmount({
+      barsUpTo: [{ high: 12, low: 9, close: 9, volume: 10 }],
+      totalBarVol: 0,
+      dailyAmt: 0,
+      source: "tencent_proxy",
+    }),
+    10000,
+  );
 });

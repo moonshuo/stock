@@ -8,6 +8,8 @@ export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
     const dateParam = (searchParams.get("date") || "").trim();
+    const includeAllWatch = searchParams.get("includeAll") === "1";
+    const timeParam = (searchParams.get("time") || "").trim();
     const refresh = searchParams.get("refresh") === "1";
     const save = searchParams.get("save") === "1";
     const forceSave = searchParams.get("forceSave") === "1";
@@ -15,6 +17,8 @@ export async function GET(request) {
 
     const payload = await getIntradayMonitorPayload({
       dateParam,
+      includeAllWatch,
+      timeParam,
       refresh,
       save,
       forceSave,
