@@ -16,6 +16,7 @@ import {
 import { loadMarketBullBearContext } from "../../../../lib/sector-bull-bear-service.js";
 import { BULL_BEAR_VERSION } from "../../../../lib/sector-bull-bear.js";
 import { CONCEPT_REGISTRY_PATH } from "../../../../lib/concept-registry.js";
+import { getPointInTimeTopicsSignature, loadPointInTimeTopics } from "../../../../lib/ai-auto-classify-service.js";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -243,7 +244,7 @@ export async function GET(request) {
     const latestFile = parquetList.at(-1);
     const [latestSig, topicsSig, sectorSig, conceptSig] = await Promise.all([
       statSignature(latestFile.path),
-      statSignature(CUSTOM_TOPICS_PATH),
+      getPointInTimeTopicsSignature(),
       statSignature(STOCK_SECTOR_MAP_PATH),
       statSignature(CONCEPT_REGISTRY_PATH),
     ]);
@@ -262,11 +263,12 @@ export async function GET(request) {
 
       const parquetDates = parquetList.map((item) => item.date);
       const prevDate = findPrevTradingDay(todayData.date, cal.days, parquetDates);
-      const [prevData, topicsData, sectorMapData] = await Promise.all([
+      const [prevData, pitTopicsRes, sectorMapData] = await Promise.all([
         prevDate ? loadDailyMarket(prevDate, { localOnly: true }) : Promise.resolve(null),
-        readJsonMemo(CUSTOM_TOPICS_PATH, { version: 1, topics: [] }),
+        loadPointInTimeTopics(todayData.date),
         readJsonMemo(STOCK_SECTOR_MAP_PATH, { stocks: [] }),
       ]);
+      const topicsData = pitTopicsRes.topicsData;
 
       const prevLimitSet = new Set(
         (!prevData?.error && Array.isArray(prevData?.limitUpStocks))

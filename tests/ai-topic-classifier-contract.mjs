@@ -5,6 +5,8 @@ import {
   classifyQuotaError,
   fallbackRuleClassify,
   filterGenericReasonTags,
+  buildPointInTimeTopics,
+  extractStockTopicsFromTree,
   pruneExpiredTransientMembers,
   reconcileTransientOnNewSignal,
 } from "../lib/ai-topic-classifier.js";
@@ -234,4 +236,103 @@ test("并集池只读 highRelCodes 且跨题材排他生效（兰石重装不再
   const batPool = index.getStockUnionPool("603906");
   assert.equal(batPool.codes.includes("002812"), true);
   assert.equal(batPool.codes.includes("603169"), false, "已明确归入可控核聚变的兰石重装严禁串进电池池");
+});
+
+test("点时题材还原：严格剔除未来题材（零未来函数）", () => {
+  const tradingDays = [
+    "2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13", "2026-11-16",
+    "2026-12-23", "2026-12-24", "2026-12-25",
+  ];
+  const topicsData = {
+    version: 1,
+    topics: [
+      {
+        id: "t1",
+        title: "算力",
+        children: [
+          { node_type: "stock", stock_code: "000001", stock_name: "核心股" },
+          { node_type: "stock", stock_code: "000002", stock_name: "未来炒作股" },
+        ],
+      },
+    ],
+  };
+  const lifecycleStore = {
+    version: 1,
+    members: {
+      "000001|算力": { code: "000001", name: "核心股", rootTopic: "算力", kind: "permanent", firstSeenDate: "2026-12-25", lastSignalDate: "2026-12-25" },
+      "000002|算力": { code: "000002", name: "未来炒作股", rootTopic: "算力", kind: "transient", firstSeenDate: "2026-12-25", lastSignalDate: "2026-12-25" },
+    },
+  };
+  const pit = buildPointInTimeTopics({
+    topicsData,
+    lifecycleStore,
+    tradingDays,
+    asOfDate: "2026-11-16",
+    maxIdleTradingDays: 30,
+  });
+  assert.equal(extractStockTopicsFromTree(pit.topicsData, "000001").length, 1);
+  assert.equal(extractStockTopicsFromTree(pit.topicsData, "000002").length, 0);
+});
+
+test("点时题材还原：历史已过期短期炒作股在当时日期准确还原为算力/GPU芯片", () => {
+  const tradingDays = [];
+  for (let i = 1; i <= 40; i += 1) {
+    const d = new Date(Date.UTC(2026, 10, 1 + i));
+    tradingDays.push(d.toISOString().slice(0, 10));
+  }
+  const d1113 = tradingDays[12];
+  const d1116 = tradingDays[14];
+  const dEnd = tradingDays[39];
+  // 今日实时题材库已经清理掉 002685
+  const topicsData = {
+    version: 1,
+    topics: [{ id: "t1", title: "算力", children: [] }],
+  };
+  const historyStore = {
+    version: 1,
+    byDate: {
+      [d1113]: {
+        "002685": { name: "华东重机", reason: "GPU芯片+港口装卸设备+三季报增长" },
+      },
+    },
+  };
+  const decisionsStore = {
+    version: 1,
+    decisions: {
+      "002685|GPU芯片+港口装卸设备+三季报增长": {
+        code: "002685",
+        name: "华东重机",
+        rootTopic: "算力",
+        subGroup: "GPU芯片",
+        source: "deepseek",
+      },
+    },
+  };
+  // 查 11-16 时（距 11-13 仅 2 个交易日）必须还原出来
+  const pitNov = buildPointInTimeTopics({
+    topicsData,
+    lifecycleStore: { version: 1, members: {} },
+    historyStore,
+    decisionsStore,
+    tradingDays,
+    asOfDate: d1116,
+    maxIdleTradingDays: 20,
+  });
+  const novTopics = extractStockTopicsFromTree(pitNov.topicsData, "002685", pitNov.signalMetaByCode);
+  assert.equal(novTopics.length, 1);
+  assert.equal(novTopics[0].topicTitle, "算力");
+  assert.equal(novTopics[0].subPath, "GPU芯片");
+  assert.equal(novTopics[0].signalDate, d1113);
+
+  // 查最新日（已超 20 交易日）必须保持过期不存在
+  const pitNow = buildPointInTimeTopics({
+    topicsData,
+    lifecycleStore: { version: 1, members: {} },
+    historyStore,
+    decisionsStore,
+    tradingDays,
+    asOfDate: dEnd,
+    maxIdleTradingDays: 20,
+  });
+  assert.equal(extractStockTopicsFromTree(pitNow.topicsData, "002685", pitNow.signalMetaByCode).length, 0);
 });

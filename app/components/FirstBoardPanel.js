@@ -94,6 +94,7 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
   const [aiStatus, setAiStatus] = useState(null);
   const [classifyVersion, setClassifyVersion] = useState(0);
   const [customTopicsTree, setCustomTopicsTree] = useState([]);
+  const [pitTopicsState, setPitTopicsState] = useState({ loading: false, code: "", asOfDate: "", topics: null, autoFilled: false });
   const [sidebarTopicQuery, setSidebarTopicQuery] = useState("");
   const unclassifiedCardRef = useRef(null);
 
@@ -466,8 +467,50 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
   const summary = data?.summary;
   const topicOptions = data?.topicOptions || [];
   const activeSector = selectedStock ? stockByCode.get(selectedStock.code) : null;
+  const activeAsOfDate = date || data?.date || "";
   const activeNormCode = selectedStock ? String(selectedStock.code || "").replace(/\D/g, "").padStart(6, "0").slice(-6) : "";
-  const activeTopics = activeNormCode ? (stockTopicsMap.get(activeNormCode) || []) : [];
+  const activePitReady = activeNormCode && pitTopicsState.code === activeNormCode && pitTopicsState.asOfDate === activeAsOfDate;
+  const activeTopics = activePitReady && Array.isArray(pitTopicsState.topics)
+    ? pitTopicsState.topics
+    : (activeNormCode ? (stockTopicsMap.get(activeNormCode) || []) : []);
+
+  useEffect(() => {
+    if (!activeNormCode || !activeAsOfDate) {
+      setPitTopicsState({ loading: false, code: "", asOfDate: "", topics: null, autoFilled: false });
+      return;
+    }
+    let cancelled = false;
+    const controller = new AbortController();
+    setPitTopicsState({ loading: true, code: activeNormCode, asOfDate: activeAsOfDate, topics: null, autoFilled: false });
+    fetch(`/api/first-board/ai-classify?code=${encodeURIComponent(activeNormCode)}&asOfDate=${encodeURIComponent(activeAsOfDate)}`, {
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (cancelled || !j?.ok) return;
+        setPitTopicsState({
+          loading: false,
+          code: activeNormCode,
+          asOfDate: activeAsOfDate,
+          topics: Array.isArray(j.topics) ? j.topics : [],
+          autoFilled: Boolean(j.autoFilled),
+        });
+        if (j.autoFilled) {
+          loadFirstBoards(activeAsOfDate);
+          loadCustomTopicsTree();
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPitTopicsState({ loading: false, code: activeNormCode, asOfDate: activeAsOfDate, topics: null, autoFilled: false });
+        }
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [activeNormCode, activeAsOfDate, classifyVersion]);
   const unsyncedCount = (data?.unclassifiedStocks || []).filter((s) => !s.inUnclassifiedTopicNode).length;
 
   const modalTopic = topicOptions.find((t) => t.id === modalTopicId);
@@ -839,6 +882,10 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
           keyword={keyword}
           selectedCode={selectedStock?.code || ""}
           onSelectStock={setSelectedStock}
+          onTopicsUpdated={() => {
+            loadFirstBoards(date || data?.date || "");
+            loadCustomTopicsTree();
+          }}
           onOpenBullBear={(code) => {
             setBullBearFocusCode(code);
             setViewMode("bull-bear");
@@ -1597,14 +1644,18 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
               <StockDays code={selectedStock.code} day={data?.date || date} quote={selectedStock} />
               <div style={{ marginTop: 14, padding: 12, borderRadius: 8, background: "#f8fafc", border: "1px solid #e2e8f0", fontSize: 12.5, display: "grid", gap: 8 }}>
                 <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-                  <strong>所属大题材：</strong>
-                  {activeTopics.length > 0 ? (
+                  <strong>所属大题材{activeAsOfDate ? `（截至 ${activeAsOfDate}）` : ""}：</strong>
+                  {pitTopicsState.loading && activeNormCode === pitTopicsState.code ? (
+                    <span style={{ color: "#64748b", fontSize: 12 }}>检索截至 {activeAsOfDate} 异动题材…</span>
+                  ) : activeTopics.length > 0 ? (
                     activeTopics.map((t, idx) => (
                       <span
                         key={`${t.topicTitle}-${t.subPath}-${idx}`}
+                        title={t.reason ? `${t.signalDate || ""} 同花顺异动：${t.reason}` : undefined}
                         style={{
                           display: "inline-flex",
                           alignItems: "center",
+                          gap: 4,
                           padding: "2px 8px",
                           borderRadius: 999,
                           background: "#eff6ff",
@@ -1614,12 +1665,19 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
                           fontWeight: 600,
                         }}
                       >
-                        {t.subPath ? `${t.topicTitle} / ${t.subPath}` : t.topicTitle}
+                        <span>{t.subPath ? `${t.topicTitle} / ${t.subPath}` : t.topicTitle}</span>
+                        {t.signalDate && (
+                          <span style={{ fontSize: 10.5, fontWeight: 500, color: "#3b82f6", opacity: 0.9 }}>
+                            {t.signalDate.slice(5)}异动
+                          </span>
+                        )}
                       </span>
                     ))
                   ) : (
                     <>
-                      <span style={{ color: "#94a3b8" }}>暂未归入自定义题材</span>
+                      <span style={{ color: "#94a3b8" }}>
+                        {activeAsOfDate ? `截至 ${activeAsOfDate} 暂无异动归类` : "暂未归入自定义题材"}
+                      </span>
                       <button
                         type="button"
                         onClick={() => openClassifyModal(selectedStock)}

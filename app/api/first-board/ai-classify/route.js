@@ -2,7 +2,7 @@ import { NextResponse } from "next/server.js";
 import { normalizeCode } from "../../../lib/sectorSystem.js";
 import { checkDeepSeekBalance, loadAiDecisions } from "../../../../lib/ai-topic-classifier.js";
 import { loadConceptRegistry } from "../../../../lib/concept-registry.js";
-import { runAutoAiClassify } from "../../../../lib/ai-auto-classify-service.js";
+import { resolveStockTopicsAsOfDate, runAutoAiClassify } from "../../../../lib/ai-auto-classify-service.js";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -10,6 +10,13 @@ export const runtime = "nodejs";
 export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
+    const codeParam = (searchParams.get("code") || "").trim();
+    if (codeParam) {
+      const asOfDate = (searchParams.get("asOfDate") || searchParams.get("date") || "").trim();
+      const autoBackfill = searchParams.get("autoBackfill") !== "0";
+      const resolved = await resolveStockTopicsAsOfDate({ code: codeParam, asOfDate, autoBackfill });
+      return NextResponse.json(resolved);
+    }
     const force = searchParams.get("refresh") === "1";
     const [balance, registry, decisions] = await Promise.all([
       checkDeepSeekBalance({ force }),

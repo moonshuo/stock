@@ -6,6 +6,7 @@ import { loadDailyMarket, runDailyMarketTask } from "../daily-market/route.js";
 import { invalidateJsonMemo, readJsonMemo } from "../../../lib/json-store.js";
 import { topicCalendar } from "../../../lib/topic-calendar.js";
 import { normalizeCode } from "../../lib/sectorSystem.js";
+import { loadPointInTimeTopics } from "../../../lib/ai-auto-classify-service.js";
 import { createNode, topicId, validateTopics } from "../../lib/topicTree.js";
 
 export const dynamic = "force-dynamic";
@@ -355,15 +356,16 @@ export async function GET(request) {
       return data;
     };
 
-    const [prevData, topicsRaw, sectorLookup, reasonMap] = await Promise.all([
+    const [prevData, pitTopicsRes, sectorLookup, reasonMap] = await Promise.all([
       loadPrev(),
-      readJsonMemo(CUSTOM_TOPICS_PATH, { version: 1, revision: "initial", topics: [] }),
+      loadPointInTimeTopics(todayData.date),
       loadSectorLookup(),
       fetchThsLimitUpReasons(todayData.date, {
         forceRefresh: refresh,
         closingConfirmed: Boolean(todayData.snapshot?.closing_confirmed),
       }),
     ]);
+    const topicsRaw = pitTopicsRes.topicsData;
 
     let prevLimitSet = new Set();
     let prevDateUsed = prevDate;

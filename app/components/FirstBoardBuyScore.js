@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -339,6 +339,7 @@ export default function FirstBoardBuyScore({
   selectedCode = "",
   onSelectStock,
   onOpenBullBear,
+  onTopicsUpdated,
 }) {
   const [subMode, setSubMode] = useState("single"); // single | backtest
   const [forceLive, setForceLive] = useState(false);
@@ -357,6 +358,7 @@ export default function FirstBoardBuyScore({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [refreshTick, setRefreshTick] = useState(0);
+  const notifiedAutoRef = useRef("");
 
   // 拉取单日评分
   useEffect(() => {
@@ -376,7 +378,17 @@ export default function FirstBoardBuyScore({
         if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`);
         return json;
       })
-      .then((json) => { if (!cancelled) setPayload(json); })
+      .then((json) => {
+        if (cancelled) return;
+        setPayload(json);
+        const auto = json?.aiAutoSummary;
+        const count = (auto?.newlyClassifiedCount || 0) + (auto?.prunedCount || 0);
+        const sig = `s:${json?.watchDate || ""}:${json?.signalDate || ""}:${count}`;
+        if (count > 0 && notifiedAutoRef.current !== sig) {
+          notifiedAutoRef.current = sig;
+          onTopicsUpdated?.();
+        }
+      })
       .catch((err) => { if (!cancelled) setError(err.message || "买入评分加载失败"); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
@@ -397,7 +409,17 @@ export default function FirstBoardBuyScore({
         if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`);
         return json;
       })
-      .then((json) => { if (!cancelled) setBtPayload(json); })
+      .then((json) => {
+        if (cancelled) return;
+        setBtPayload(json);
+        const auto = json?.aiAutoSummary;
+        const count = (auto?.newlyClassifiedCount || 0) + (auto?.prunedCount || 0);
+        const sig = `bt:${json?.startDate || ""}:${json?.endDate || ""}:${count}`;
+        if (count > 0 && notifiedAutoRef.current !== sig) {
+          notifiedAutoRef.current = sig;
+          onTopicsUpdated?.();
+        }
+      })
       .catch((err) => { if (!cancelled) setError(err.message || "历史回测加载失败"); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
