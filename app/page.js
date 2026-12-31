@@ -5,7 +5,7 @@ import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useSta
 import {
   Search, Plus, ChevronRight, ChevronDown, Layers3, Building2, Download,
   Check, X, Trash2, FolderTree, PanelLeftClose, PanelLeftOpen, AlertTriangle,
-  ClipboardPaste, Copy, Tag, Flame, Zap, BarChart3, Play, RotateCcw, WalletCards, Network, LayoutDashboard, ListChecks, Library, CalendarDays, Tags, ScanLine, Clock3, Upload, Database
+  ClipboardPaste, Copy, Tag, Flame, Zap, ShieldAlert, BarChart3, Play, RotateCcw, WalletCards, Network, LayoutDashboard, ListChecks, Library, CalendarDays, Tags, ScanLine, Clock3, Upload, Database
 } from "lucide-react";
 import {
   buildRuntimeIndexes,
@@ -30,6 +30,7 @@ const TopicLibrary = dynamic(() => import("./components/TopicLibrary"), { ssr: f
 const StockPickerPanel = dynamic(() => import("./components/StockPickerPanel"), { ssr: false });
 const FirstBoardPanel = dynamic(() => import("./components/FirstBoardPanel"), { ssr: false });
 const OneToTwoPanel = dynamic(() => import("./components/OneToTwoPanel"), { ssr: false });
+const ExitMonitorPanel = dynamic(() => import("./components/ExitMonitorPanel"), { ssr: false });
 
 const emptyTaxonomy = { version: "1.0", sectors: [] };
 const emptyStockMap = { version: "1.0", stocks: [] };
@@ -2824,6 +2825,7 @@ export default function Home() {
   if (workspaceView === "topics") return <TopicLibrary universe={stockUniverse} stocks={stockMap.stocks} onExit={() => setWorkspaceView("library")} />;
   if (workspaceView === "first-board") return <FirstBoardPanel stocks={stockMap.stocks} onExit={() => setWorkspaceView("library")} onOpenOneToTwo={() => setWorkspaceView("one-to-two")} />;
   if (workspaceView === "one-to-two") return <OneToTwoPanel stocks={stockMap.stocks} onExit={() => setWorkspaceView("library")} onOpenFirstBoard={() => setWorkspaceView("first-board")} />;
+  if (workspaceView === "exit-monitor") return <ExitMonitorPanel stocks={stockMap.stocks} onExit={() => setWorkspaceView("library")} />;
 
   return (
     <StockKlineContext.Provider value={{ openKline: setKlineStock }}>
@@ -2838,6 +2840,7 @@ export default function Home() {
           <button type="button" className={`workspace-tab ${workspaceView === "stock-picker" ? "active" : ""}`} aria-pressed={workspaceView === "stock-picker"} onClick={() => setWorkspaceView(view => view === "stock-picker" ? "library" : "stock-picker")}><ListChecks size={16} /> 每日选股</button>
           <button type="button" className={`workspace-tab ${workspaceView === "first-board" ? "active" : ""}`} aria-pressed={workspaceView === "first-board"} onClick={() => setWorkspaceView(view => view === "first-board" ? "library" : "first-board")}><Flame size={16} /> 首板展示</button>
           <button type="button" className={`workspace-tab ${workspaceView === "one-to-two" ? "active" : ""}`} aria-pressed={workspaceView === "one-to-two"} onClick={() => setWorkspaceView(view => view === "one-to-two" ? "library" : "one-to-two")}><Zap size={15} /> 一进二</button>
+          <button type="button" className={`workspace-tab ${workspaceView === "exit-monitor" ? "active" : ""}`} aria-pressed={workspaceView === "exit-monitor"} onClick={() => setWorkspaceView(view => view === "exit-monitor" ? "library" : "exit-monitor")}><ShieldAlert size={15} /> 清仓提醒</button>
         </nav>
         <div className="library-status">
           <span className={`quote-clock ${quoteStatus}`} title={quoteTimestampTitle} aria-label={quoteTimestampTitle || quoteUpdatedAt || "行情时间未知"}><Clock3 size={14} /><b>{quoteMode === "daily" ? "日线" : "实时"}</b> {quoteUpdatedAt || "行情时间未知"}</span>

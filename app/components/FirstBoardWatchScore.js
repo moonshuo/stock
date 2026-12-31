@@ -626,7 +626,7 @@ export default function FirstBoardWatchScore({
         return json;
       })
       .then((json) => {
-        if (!cancelled) setPayload(json);
+        if (!cancelled) setPayload({ ...json, _requestedDate: date || "" });
       })
       .catch((err) => {
         if (!cancelled) setError(err.message || "观察评分加载失败");
@@ -780,7 +780,7 @@ export default function FirstBoardWatchScore({
         </div>
       </div>
 
-      {date && payload?.date && payload.date !== date && (
+      {!loading && date && payload?._requestedDate === date && payload?.date && payload.date !== date && (
         <div
           role="status"
           style={{

@@ -214,7 +214,7 @@ export default function SectorBullBearPanel({
         return json;
       })
       .then((json) => {
-        if (!cancelled) setOverview(json);
+        if (!cancelled) setOverview({ ...json, _requestedDate: date || "" });
       })
       .catch((err) => {
         if (!cancelled) setError(err.message || "加载板块多空总览失败");
@@ -245,7 +245,7 @@ export default function SectorBullBearPanel({
         return json;
       })
       .then((json) => {
-        if (!cancelled) setDetail(json);
+        if (!cancelled) setDetail({ ...json, _requestedDate: date || "" });
       })
       .catch((err) => {
         if (!cancelled) setError(err.message || "加载并集池多空详情失败");
@@ -367,7 +367,10 @@ export default function SectorBullBearPanel({
         </div>
       </div>
 
-      {date && (detail?.date || overview?.date) && (detail?.date || overview?.date) !== date && (
+      {!loadingOverview && !loadingDetail && date && (() => {
+        const activeObj = (effectiveFocusCode || activeGroupKey) ? detail : overview;
+        return activeObj?._requestedDate === date && activeObj?.date && activeObj.date !== date;
+      })() && (
         <div
           role="status"
           style={{

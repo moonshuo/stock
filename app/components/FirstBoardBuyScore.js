@@ -581,7 +581,7 @@ export default function FirstBoardBuyScore({
       })
       .then((json) => {
         if (cancelled) return;
-        setPayload(json);
+        setPayload({ ...json, _requestedDate: date || "" });
         const auto = json?.aiAutoSummary;
         const count = (auto?.newlyClassifiedCount || 0) + (auto?.prunedCount || 0);
         const sig = `s:${json?.watchDate || ""}:${json?.signalDate || ""}:${count}`;
@@ -620,7 +620,7 @@ export default function FirstBoardBuyScore({
         if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`);
         return json;
       })
-      .then((json) => { if (!cancelled) setIntradayPayload(json); })
+      .then((json) => { if (!cancelled) setIntradayPayload({ ...json, _requestedDate: date || "" }); })
       .catch((err) => { if (!cancelled) setError(err.message || "盘中监测加载失败"); })
       .finally(() => { if (!cancelled) setLoading(false); });
 
@@ -636,7 +636,7 @@ export default function FirstBoardBuyScore({
       const pollQs = pollParams.toString();
       fetch(`/api/first-board/intraday-monitor${pollQs ? `?${pollQs}` : ""}`, { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
-        .then((j) => { if (!cancelled && j && j.mode !== "history_replay") setIntradayPayload(j); })
+        .then((j) => { if (!cancelled && j && j.mode !== "history_replay") setIntradayPayload({ ...j, _requestedDate: date || "" }); })
         .catch(() => {});
     }, 60_000);
     return () => {
@@ -655,7 +655,7 @@ export default function FirstBoardBuyScore({
     const qs = params.toString();
     fetch(`/api/first-board/intraday-monitor${qs ? `?${qs}` : ""}`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
-      .then((j) => { if (!cancelled && j) setIntradayPayload(j); })
+      .then((j) => { if (!cancelled && j) setIntradayPayload({ ...j, _requestedDate: date || "" }); })
       .catch(() => {});
     return () => { cancelled = true; };
   }, [date, includeAll, subMode]);
@@ -759,29 +759,37 @@ export default function FirstBoardBuyScore({
             </button>
           </div>
 
-          {subMode === "single" && payload && (
-            <span className="fbbs-date-pill">
-              观察池 <b>{payload.watchDate}</b> → 竞价买入 <b>{payload.signalDate}</b>
-              <span className={`fbbs-mode-dot ${payload.mode === "live" ? "is-live" : ""}`}>
-                {payload.snapshotSource === "scheduled_0930"
-                  ? `09:30 自动快照${payload.capturedAt ? ` (${new Date(payload.capturedAt).toLocaleTimeString("zh-CN", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hour12: false })})` : ""}`
-                  : payload.mode === "live"
-                    ? "实时竞价"
-                    : "历史复盘"}
+          {subMode === "single" && (
+            loading && payload?._requestedDate !== (date || "") ? (
+              <span className="fbbs-date-pill">正在加载 <b>{date || "最新"}</b> ...</span>
+            ) : payload ? (
+              <span className="fbbs-date-pill">
+                观察池 <b>{payload.watchDate}</b> → 竞价买入 <b>{payload.signalDate}</b>
+                <span className={`fbbs-mode-dot ${payload.mode === "live" ? "is-live" : ""}`}>
+                  {payload.snapshotSource === "scheduled_0930"
+                    ? `09:30 自动快照${payload.capturedAt ? ` (${new Date(payload.capturedAt).toLocaleTimeString("zh-CN", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hour12: false })})` : ""}`
+                    : payload.mode === "live"
+                      ? "实时竞价"
+                      : "历史复盘"}
+                </span>
               </span>
-            </span>
+            ) : null
           )}
-          {subMode === "intraday" && intradayPayload && (
-            <span className="fbbs-date-pill">
-              观察池 <b>{intradayPayload.watchDate}</b> → {intradayPayload.mode === "history_replay" ? "历史盘中" : "盘中"} <b>{intradayPayload.signalDate}</b> {intradayPayload.selectedTime || intradayPayload.timeLabel || ""}
-              <span className={`fbbs-mode-dot ${intradayPayload.mode === "history_replay" ? "" : "is-live"}`}>
-                {intradayPayload.mode === "history_replay"
-                  ? `历史早盘回放 · ${intradayPayload.tickCount || 0}节点`
-                  : intradayPayload.savedSnapshot
-                    ? `早盘5分已扫描 ${intradayPayload.tickCount || 1} 次`
-                    : "实时预览"}
+          {subMode === "intraday" && (
+            loading && intradayPayload?._requestedDate !== (date || "") ? (
+              <span className="fbbs-date-pill">正在加载 <b>{date || "最新"}</b> 盘中回放...</span>
+            ) : intradayPayload ? (
+              <span className="fbbs-date-pill">
+                观察池 <b>{intradayPayload.watchDate}</b> → {intradayPayload.mode === "history_replay" ? "历史盘中" : "盘中"} <b>{intradayPayload.signalDate}</b> {intradayPayload.selectedTime || intradayPayload.timeLabel || ""}
+                <span className={`fbbs-mode-dot ${intradayPayload.mode === "history_replay" ? "" : "is-live"}`}>
+                  {intradayPayload.mode === "history_replay"
+                    ? `历史早盘回放 · ${intradayPayload.tickCount || 0}节点`
+                    : intradayPayload.savedSnapshot
+                      ? `早盘5分已扫描 ${intradayPayload.tickCount || 1} 次`
+                      : "实时预览"}
+                </span>
               </span>
-            </span>
+            ) : null
           )}
           {subMode === "backtest" && btPayload && (
             <span className="fbbs-date-pill">
@@ -973,7 +981,7 @@ export default function FirstBoardBuyScore({
         );
       })()}
 
-      {subMode === "intraday" && date && intradayPayload?.dateFallback && intradayPayload?.signalDate && (
+      {!loading && subMode === "intraday" && date && intradayPayload?._requestedDate === date && intradayPayload?.dateFallback && intradayPayload?.signalDate && (
         <div
           style={{
             padding: "8px 14px",
@@ -989,7 +997,7 @@ export default function FirstBoardBuyScore({
         </div>
       )}
 
-      {subMode === "single" && !forceLive && date && payload?.signalDate && payload.signalDate !== date && (
+      {!loading && subMode === "single" && !forceLive && date && payload?._requestedDate === date && payload?.signalDate && payload.signalDate !== date && (
         <div
           role="status"
           style={{
