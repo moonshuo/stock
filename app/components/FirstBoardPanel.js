@@ -95,6 +95,7 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
   const [classifyVersion, setClassifyVersion] = useState(0);
   const [customTopicsTree, setCustomTopicsTree] = useState([]);
   const [pitTopicsState, setPitTopicsState] = useState({ loading: false, code: "", asOfDate: "", topics: null, autoFilled: false });
+  const [intradayToasts, setIntradayToasts] = useState([]);
   const [sidebarTopicQuery, setSidebarTopicQuery] = useState("");
   const unclassifiedCardRef = useRef(null);
 
@@ -190,6 +191,37 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
       setRefreshing(false);
     }
   }
+
+  useEffect(() => {
+    const readSeen = () => {
+      try { return new Set(JSON.parse(sessionStorage.getItem("fbIntradaySeenEvents") || "[]")); }
+      catch { return new Set(); }
+    };
+    const writeSeen = (set) => {
+      try { sessionStorage.setItem("fbIntradaySeenEvents", JSON.stringify([...set].slice(-120))); } catch {}
+    };
+    let cancelled = false;
+    const poll = () => {
+      fetch("/api/first-board/intraday-monitor", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => {
+          if (cancelled || !j?.events?.length) return;
+          const seen = readSeen();
+          const fresh = j.events.filter((ev) => ev?.eventId && !seen.has(ev.eventId));
+          if (!fresh.length) return;
+          for (const ev of fresh) seen.add(ev.eventId);
+          writeSeen(seen);
+          setIntradayToasts((prev) => [...fresh.slice(0, 3), ...prev].slice(0, 4));
+        })
+        .catch(() => {});
+    };
+    poll();
+    const timer = setInterval(poll, 60_000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, []);
 
   useEffect(() => {
     loadFirstBoards("");
@@ -1719,6 +1751,41 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
         </>
       )}
       </section>
+      {intradayToasts.length > 0 && (
+        <div className="fbbs-toast-stack" role="status" aria-live="polite">
+          {intradayToasts.map((ev) => (
+            <div key={ev.eventId} className="fbbs-toast">
+              <div className="fbbs-toast-head">
+                <span>⚡ 盘中弱转强新信号 · {ev.timeLabel || ""}</span>
+                <button
+                  type="button"
+                  className="fbbs-toast-close"
+                  aria-label="关闭提示"
+                  onClick={() => setIntradayToasts((prev) => prev.filter((t) => t.eventId !== ev.eventId))}
+                >
+                  <X size={14} />
+                </button>
+              </div>
+              <div
+                className="fbbs-toast-body"
+                onClick={() => {
+                  setSelectedStock({ code: ev.code, name: ev.name, changePct: ev.pct });
+                  setIntradayToasts((prev) => prev.filter((t) => t.eventId !== ev.eventId));
+                }}
+              >
+                <div>
+                  <b>{ev.name}</b> <span style={{ color: "#64748b", fontSize: 11.5 }}>{ev.code}</span>{" "}
+                  <b style={{ color: ev.grade === "S" ? "#be123c" : "#1d4ed8" }}>{ev.grade}级/{ev.totalScore}分</b>{" "}
+                  <span style={{ color: ev.pct >= 0 ? "#dc2626" : "#16a34a", fontWeight: 700 }}>
+                    {ev.pct >= 0 ? `+${ev.pct}%` : `${ev.pct}%`}
+                  </span>
+                </div>
+                <div style={{ color: "#475569", fontSize: 11.5, marginTop: 2 }}>{ev.summary}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

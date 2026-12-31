@@ -4,7 +4,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
+  Activity,
   BarChart3,
+  Bell,
   ChevronDown,
   ChevronRight,
   Info,
@@ -15,6 +17,147 @@ import {
   Zap,
 } from "lucide-react";
 import "./firstBoardBuyScore.css";
+
+function IntradayCard({ item, selectedCode, onSelectStock, onOpenBullBear }) {
+  const isSelected = selectedCode === item.code;
+  const gradeKey = String(item.grade || "C").toLowerCase();
+  const delta = item.deltaFromOpen;
+  const deltaClass = delta > 0 ? "is-up" : delta < 0 ? "is-down" : "is-flat";
+  const topBears = item.sectorSnapshot?.topBears || [];
+  const topBulls = item.sectorSnapshot?.topBulls || [];
+  return (
+    <article className={`fbbs-card is-${gradeKey} ${isSelected ? "selected" : ""}`}>
+      <div className="fbbs-card-head">
+        <div className={`fbbs-score-box is-${gradeKey}`}>
+          <b>{item.totalScore}</b>
+          <span>{item.grade === "SKIP" ? "跟踪" : `${item.grade}级`}</span>
+        </div>
+        <div className="fbbs-card-title">
+          <div className="fbbs-name-row">
+            <button type="button" className="fbbs-stock-btn" onClick={() => onSelectStock?.(toStockSheet(item))}>
+              {item.name}
+              <LineChart size={13} className="fbbs-k-ico" />
+            </button>
+            <span className="fbbs-code-pill">{item.code}</span>
+            {item.pct !== null && (
+              <span className={`fbbs-open-chip ${pnlClass(item.pct)}`}>
+                现价 {fmtPct(item.pct)}
+              </span>
+            )}
+            {delta !== null && delta !== undefined && (
+              <span className={`fbbs-delta-chip ${deltaClass}`}>
+                较09:30 {delta > 0 ? `+${delta}↑` : delta < 0 ? `${delta}↓` : "0"}
+              </span>
+            )}
+          </div>
+          <div className="fbbs-meta-row">
+            <span className="fbbs-tag">开盘 {fmtPct(item.openPct)}</span>
+            {item.drawdownPct > 0.5 && <span className="fbbs-tag">回落 {item.drawdownPct.toFixed(1)}%</span>}
+            {item.estVolRatio !== null && <span className="fbbs-tag">预估量比 {item.estVolRatio}x</span>}
+            {(item.topics || []).slice(0, 2).map((t) => (
+              <span key={t} className="fbbs-tag">{t}</span>
+            ))}
+          </div>
+        </div>
+        <span className={`fbbs-grade-pill is-${gradeKey}`}>{item.gradeLabel}</span>
+      </div>
+
+      {item.isNewSignal && item.signalSummary && (
+        <div className="fbbs-outcome is-win">
+          <span><b>★ 盘中新信号：</b>{item.signalSummary}</span>
+        </div>
+      )}
+
+      <div className="fbbs-dims">
+        {DIM_META.map((meta) => {
+          const d = item.dimensions?.[meta.key] || { score: 0, max: meta.max, detail: "" };
+          const pct = meta.max > 0 ? Math.min(100, Math.round((d.score / meta.max) * 100)) : 0;
+          return (
+            <div key={meta.key} className="fbbs-dim">
+              <div className="fbbs-dim-top">
+                <span>{d.label || meta.label}</span>
+                <b>{d.score}/{d.max || meta.max}</b>
+              </div>
+              <div className="fbbs-dim-track">
+                <div className={`fbbs-dim-fill is-${gradeKey}`} style={{ width: `${pct}%` }} />
+              </div>
+              <div className="fbbs-dim-desc">{d.detail || "—"}</div>
+            </div>
+          );
+        })}
+      </div>
+
+      {item.penalties?.length > 0 && (
+        <div className="fbbs-penalties">
+          {item.penalties.map((p) => (
+            <span key={p.key} className="fbbs-penalty-chip">
+              <AlertTriangle size={11} /> {p.label} {p.points}
+            </span>
+          ))}
+        </div>
+      )}
+
+      <div className="fbbs-peers">
+        <div className="fbbs-peers-head">
+          <span>
+            昨日并集前30%实时跟踪（共 {item.sectorSnapshot?.poolSize || 0} 股 · 空 {topBears.length}/{item.sectorSnapshot?.totalBearCount || 0} · 多 {topBulls.length}/{item.sectorSnapshot?.totalBullCount || 0}）
+          </span>
+          {onOpenBullBear && (
+            <button type="button" className="fbbs-link-btn" onClick={() => onOpenBullBear(item.code)}>
+              看并集多空 <ArrowRight size={11} />
+            </button>
+          )}
+        </div>
+        <div className="fbbs-peer-cols">
+          <div className="fbbs-peer-col">
+            <span className="fbbs-peer-label is-bear">空头实时修复</span>
+            {topBears.length === 0 ? (
+              <span className="fbbs-warn-inline">
+                <AlertTriangle size={11} /> 昨日无空头 · 强一致（给 6/30）
+              </span>
+            ) : (
+              <div className="fbbs-peer-chips">
+                {topBears.map((b) => (
+                  <button
+                    key={b.code}
+                    type="button"
+                    className="fbbs-peer-chip is-bear"
+                    onClick={() => onSelectStock?.({ code: b.code, name: b.name, changePct: b.pct })}
+                  >
+                    <span>{b.name}</span>
+                    <span className="fbbs-muted">{b.openPct !== null ? fmtPct(b.openPct, 1) : "-"}→</span>
+                    <span className={pnlClass(b.pct)}>{b.pct !== null ? fmtPct(b.pct, 1) : "-"}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="fbbs-peer-col">
+            <span className="fbbs-peer-label is-bull">多头实时共振</span>
+            {topBulls.length === 0 ? (
+              <span className="fbbs-muted">昨日无显著多头</span>
+            ) : (
+              <div className="fbbs-peer-chips">
+                {topBulls.map((b) => (
+                  <button
+                    key={b.code}
+                    type="button"
+                    className="fbbs-peer-chip is-bull"
+                    onClick={() => onSelectStock?.({ code: b.code, name: b.name, changePct: b.pct })}
+                  >
+                    <span>{b.name}</span>
+                    <span className={pnlClass(b.pct)}>{b.pct !== null ? fmtPct(b.pct, 1) : "-"}</span>
+                    {b.isLimitUpNow && <span className="fbbs-seal-tag">板</span>}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </article>
+  );
+}
 
 const DIM_META = [
   { key: "bearRecovery", label: "空头弱转强", max: 30 },
@@ -341,7 +484,7 @@ export default function FirstBoardBuyScore({
   onOpenBullBear,
   onTopicsUpdated,
 }) {
-  const [subMode, setSubMode] = useState("single"); // single | backtest
+  const [subMode, setSubMode] = useState("single"); // single | intraday | backtest
   const [forceLive, setForceLive] = useState(false);
   const [includeAll, setIncludeAll] = useState(false);
   const [filterMode, setFilterMode] = useState("all"); // all | SA | S
@@ -355,6 +498,9 @@ export default function FirstBoardBuyScore({
 
   const [payload, setPayload] = useState(null);
   const [btPayload, setBtPayload] = useState(null);
+  const [intradayPayload, setIntradayPayload] = useState(null);
+  const [intradayTick, setIntradayTick] = useState(0);
+  const [showTracked, setShowTracked] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [refreshTick, setRefreshTick] = useState(0);
@@ -393,6 +539,44 @@ export default function FirstBoardBuyScore({
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [subMode, date, forceLive, includeAll, refreshTick]);
+
+  // 拉取盘中 5 分钟监测（每 60 秒自动读取最新服务端结果，手动点刷新传 refresh=1）
+  useEffect(() => {
+    if (subMode !== "intraday") return;
+    let cancelled = false;
+    const isManualRefresh = intradayTick > 0;
+    setLoading((prev) => (intradayPayload ? prev : true));
+    setError("");
+    const params = new URLSearchParams();
+    if (isManualRefresh) params.set("refresh", "1");
+    fetch(`/api/first-board/intraday-monitor?${params.toString()}`, { cache: "no-store" })
+      .then(async (res) => {
+        const json = await res.json();
+        if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`);
+        return json;
+      })
+      .then((json) => { if (!cancelled) setIntradayPayload(json); })
+      .catch((err) => { if (!cancelled) setError(err.message || "盘中监测加载失败"); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    const timer = setInterval(() => {
+      fetch("/api/first-board/intraday-monitor", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => { if (!cancelled && j) setIntradayPayload(j); })
+        .catch(() => {});
+    }, 60_000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [subMode, intradayTick]);
+
+  // 轻量读取当日盘中新信号数量角标
+  useEffect(() => {
+    fetch("/api/first-board/intraday-monitor", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (j) setIntradayPayload((prev) => prev || j); })
+      .catch(() => {});
+  }, []);
 
   // 拉取多日回测
   useEffect(() => {
@@ -468,6 +652,16 @@ export default function FirstBoardBuyScore({
             </button>
             <button
               type="button"
+              className={`fbbs-seg-btn ${subMode === "intraday" ? "active" : ""}`}
+              onClick={() => setSubMode("intraday")}
+            >
+              <Activity size={13} /> 盘中监测 (5分)
+              {(intradayPayload?.events?.length || 0) > 0 && (
+                <span className="fbbs-tab-badge">{intradayPayload.events.length}</span>
+              )}
+            </button>
+            <button
+              type="button"
               className={`fbbs-seg-btn ${subMode === "backtest" ? "active" : ""}`}
               onClick={() => setSubMode("backtest")}
             >
@@ -484,6 +678,14 @@ export default function FirstBoardBuyScore({
                   : payload.mode === "live"
                     ? "实时竞价"
                     : "历史复盘"}
+              </span>
+            </span>
+          )}
+          {subMode === "intraday" && intradayPayload && (
+            <span className="fbbs-date-pill">
+              观察池 <b>{intradayPayload.watchDate}</b> → 盘中 <b>{intradayPayload.signalDate}</b> {intradayPayload.timeLabel || ""}
+              <span className="fbbs-mode-dot is-live">
+                {intradayPayload.savedSnapshot ? `早盘5分已扫描 ${intradayPayload.tickCount || 1} 次` : "实时预览"}
               </span>
             </span>
           )}
@@ -582,11 +784,11 @@ export default function FirstBoardBuyScore({
       {showRules && (
         <div className="fbbs-rules-drawer">
           <span><b>候选来源：</b>昨日（T-1）一进二观察评分入选 A/B 级的主板首板（可勾选包含全部主板首板）。</span>
-          <span><b>参与门槛：</b>只参与 <b>今日竞价涨幅 ≤ 3% 且非一字涨停</b>；高开超 3% 或一字板直接归入「未参与对照」。</span>
+          <span><b>参与门槛：</b>竞价与盘中统一只参与 <b>涨幅 ≤ 3.5% 且未封死涨停 / 非一字</b>；超 3.5% 或封板归入「跟踪/对照」。</span>
           <span><b>多空口径：</b>取昨日统一并集池（产业二级板块 + 自定义题材并集，<strong>自动剔除 ST 标杆</strong>）的 <b>前 30% 空头</b> 与 <b>前 30% 多头</b>。</span>
           <span><b>权重分配：</b>空头弱转强 <b>30</b>（连续线性评分，无断崖归零；昨日无空头 = 强一致给 <b>6/30</b>）· 多头高开共振 <b>25</b>（连续线性：幅度15+红开率10）· 自身竞价 <b>25</b>（开盘分连续线性）· 昨日观察底子 <b>20</b>。</span>
           <span><b>风控分级：</b>核心空头核按钮 -15 / 核心多头掉队 -12 / 自身大低开 -15；S 级≥80 · A 级 68~79 · B 级 55~67 · C 级&lt;55。</span>
-          <span><b>自动定时：</b>每个交易日早盘 <b>09:30（北京时间）</b> 自动拉取竞价并落盘快照，防止盘中成交稀释竞价量比；打开页面直接秒显当日快照。</span>
+          <span><b>自动定时：</b>每个交易日早盘 <b>09:30</b> 锁定竞价快照；<b>09:35~11:30 每 5 分钟</b>自动监测盘中弱转强，新进 S/A 信号将在网页右上角弹出提示框。</span>
         </div>
       )}
 
@@ -645,7 +847,7 @@ export default function FirstBoardBuyScore({
             <div className="fbbs-stat"><span>S级强共振</span><b className="is-s">{payload.summary?.gradeSCount ?? 0}</b></div>
             <div className="fbbs-stat"><span>A级可介入</span><b className="is-a">{payload.summary?.gradeACount ?? 0}</b></div>
             <div className="fbbs-stat"><span>B级观察</span><b className="is-b">{payload.summary?.gradeBCount ?? 0}</b></div>
-            <div className="fbbs-stat"><span>高开&gt;3%/一字</span><b className="muted">{payload.summary?.skippedCount ?? 0}</b></div>
+            <div className="fbbs-stat"><span>高开&gt;3.5%/一字</span><b className="muted">{payload.summary?.skippedCount ?? 0}</b></div>
             {payload.mode === "historical" && saBucket && saBucket.outcomeCount > 0 && (
               <>
                 <div className="fbbs-stat">
@@ -707,7 +909,7 @@ export default function FirstBoardBuyScore({
           <div className="fbbs-collapse">
             <button type="button" className="fbbs-collapse-btn" onClick={() => setShowSkipped((v) => !v)}>
               {showSkipped ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-              竞价高开 &gt; 3% / 一字涨停（按规则不参与 · {singleLists.skip.length} 只）
+              竞价高开 &gt; 3.5% / 一字涨停（按规则不参与 · {singleLists.skip.length} 只）
             </button>
             {showSkipped && (
               <div className="fbbs-collapse-body">
@@ -720,6 +922,119 @@ export default function FirstBoardBuyScore({
             )}
           </div>
         </>
+      ) : subMode === "intraday" && intradayPayload ? (
+        <>
+          <div className="fbbs-stats-strip">
+            <div className="fbbs-stat"><span>S级强共振</span><b className="is-s">{intradayPayload.summary?.gradeSCount ?? 0}</b></div>
+            <div className="fbbs-stat"><span>A级可介入</span><b className="is-a">{intradayPayload.summary?.gradeACount ?? 0}</b></div>
+            <div className="fbbs-stat"><span>B级观察</span><b className="is-b">{intradayPayload.summary?.gradeBCount ?? 0}</b></div>
+            <div className="fbbs-stat"><span>超3.5%/封板跟踪</span><b className="muted">{intradayPayload.summary?.trackedCount ?? 0}</b></div>
+            <div className="fbbs-stat"><span>今日新信号</span><b className="up">{intradayPayload.events?.length ?? 0}</b></div>
+            <button
+              type="button"
+              className="fbbs-action-btn"
+              style={{ marginLeft: "auto" }}
+              onClick={() => setIntradayTick((v) => v + 1)}
+            >
+              <RefreshCw size={12} /> 立即扫描一次
+            </button>
+          </div>
+
+          <div className="fbbs-timeline">
+            <div className="fbbs-timeline-head">
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <Bell size={14} /> 早盘盘中弱转强信号时间线（09:35~11:30 每 5 分钟）
+              </span>
+              <span style={{ fontSize: 11.5, fontWeight: 500, color: "#be123c" }}>
+                规则：B/C 级提分 ≥8 跃升 A/S，或 A 级提分 ≥5 跃升 S
+              </span>
+            </div>
+            {(intradayPayload.events || []).length === 0 ? (
+              <div className="fbbs-muted">今日早盘暂未触发新进 S/A 弱转强信号（每 5 分钟自动扫描中）。</div>
+            ) : (
+              <div className="fbbs-timeline-list">
+                {intradayPayload.events.map((ev) => (
+                  <button
+                    key={ev.eventId}
+                    type="button"
+                    className="fbbs-timeline-item"
+                    onClick={() => onSelectStock?.({ code: ev.code, name: ev.name, changePct: ev.pct })}
+                  >
+                    <span className="fbbs-tl-time">{ev.timeLabel || "--:--"}</span>
+                    <span className={`fbbs-score-chip is-${String(ev.grade || "a").toLowerCase()}`}>
+                      {ev.grade} · {ev.totalScore}
+                    </span>
+                    <span className="fbbs-tl-name">{ev.name}</span>
+                    <span className="fbbs-tl-code">{ev.code}</span>
+                    <span className={pnlClass(ev.pct)} style={{ fontSize: 12, fontWeight: 700 }}>{fmtPct(ev.pct)}</span>
+                    <span className="fbbs-tl-summary">{ev.summary}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {(() => {
+            const shown = [...(intradayPayload.gradeS || []), ...(intradayPayload.gradeA || []), ...(intradayPayload.gradeB || [])].filter(matchKw);
+            const low = (intradayPayload.gradeC || []).filter(matchKw);
+            const tracked = (intradayPayload.trackedOverLimit || []).filter(matchKw);
+            return (
+              <>
+                {shown.length === 0 ? (
+                  <div className="fbbs-empty">当前盘中暂无达到 S/A/B 级的可参与标的（≤ 3.5% 且未封板）。</div>
+                ) : (
+                  <div className="fbbs-grid">
+                    {shown.map((item) => (
+                      <IntradayCard
+                        key={item.code}
+                        item={item}
+                        selectedCode={selectedCode}
+                        onSelectStock={onSelectStock}
+                        onOpenBullBear={onOpenBullBear}
+                      />
+                    ))}
+                  </div>
+                )}
+
+                <div className="fbbs-collapse">
+                  <button type="button" className="fbbs-collapse-btn" onClick={() => setShowLow((v) => !v)}>
+                    {showLow ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                    盘中 C 级 / 风控回避（{low.length} 只）
+                  </button>
+                  {showLow && (
+                    <div className="fbbs-collapse-body">
+                      {low.length === 0 ? <div className="fbbs-muted">无</div> : (
+                        <div className="fbbs-grid">
+                          {low.map((item) => (
+                            <IntradayCard key={item.code} item={item} selectedCode={selectedCode} onSelectStock={onSelectStock} onOpenBullBear={onOpenBullBear} />
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="fbbs-collapse">
+                  <button type="button" className="fbbs-collapse-btn" onClick={() => setShowTracked((v) => !v)}>
+                    {showTracked ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                    盘中已超 3.5% / 已封板跟踪（不追高 · {tracked.length} 只）
+                  </button>
+                  {showTracked && (
+                    <div className="fbbs-collapse-body">
+                      {tracked.length === 0 ? <div className="fbbs-muted">无</div> : (
+                        <div className="fbbs-grid">
+                          {tracked.map((item) => (
+                            <IntradayCard key={item.code} item={item} selectedCode={selectedCode} onSelectStock={onSelectStock} onOpenBullBear={onOpenBullBear} />
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </>
+            );
+          })()}
+        </>
       ) : subMode === "backtest" && btPayload ? (
         <div className="fbbs-backtest">
           <BacktestBucketsTable buckets={btPayload.buckets || []} />
@@ -731,7 +1046,7 @@ export default function FirstBoardBuyScore({
                 { key: "SA", label: "S+A 买点" },
                 { key: "S", label: "仅 S 级" },
                 { key: "ALL", label: "全部信号" },
-                { key: "SKIP", label: "高开>3%/一字对照" },
+                { key: "SKIP", label: "高开>3.5%/一字对照" },
               ].map((opt) => (
                 <button
                   key={opt.key}

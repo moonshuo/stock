@@ -44,11 +44,11 @@ test("昨日无空头（强一致）仅得 6/30 分，显著低于昨日大空�
   assert.ok(recoveryRes.totalScore > noBearRes.totalScore + 15);
 });
 
-test("竞价高开 > 3% 或一字涨停严格不参与可买榜，但保留回测对照数据", () => {
+test("竞价高开 > 3.5% 或一字涨停严格不参与可买榜，但保留回测对照数据", () => {
   const candidate = { code: "600654", name: "中安科", totalScore: 95, grade: "A" };
   const atLimit = scoreBuyCandidate({
     candidate,
-    tQuote: { open: 10.3, preClose: 10, close: 11, high: 11, low: 10.2, openPct: 3.0, pct: 10 },
+    tQuote: { open: 10.35, preClose: 10, close: 11, high: 11, low: 10.2, openPct: 3.5, pct: 10 },
     unionBulls: [],
     unionBears: [],
     peerQuotesMap: new Map(),
@@ -57,14 +57,14 @@ test("竞价高开 > 3% 或一字涨停严格不参与可买榜，但保留回�
 
   const highOpen = scoreBuyCandidate({
     candidate,
-    tQuote: { open: 10.35, preClose: 10, close: 11, high: 11, low: 10.3, openPct: 3.5, pct: 10 },
+    tQuote: { open: 10.38, preClose: 10, close: 11, high: 11, low: 10.3, openPct: 3.8, pct: 10 },
     unionBulls: [],
     unionBears: [],
     peerQuotesMap: new Map(),
   });
   assert.equal(highOpen.eligible, false);
   assert.equal(highOpen.grade, "SKIP");
-  assert.match(highOpen.filterReason, /> 3%/);
+  assert.match(highOpen.filterReason, /> 3\.5%/);
   assert.equal(highOpen.outcome?.promotedTo2Board, true);
 
   const oneWord = scoreBuyCandidate({
