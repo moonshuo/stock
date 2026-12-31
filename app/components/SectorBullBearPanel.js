@@ -347,6 +347,11 @@ export default function SectorBullBearPanel({
         </div>
 
         <div className="sbb-toolbar-actions">
+          {(detail?.date || overview?.date) && (
+            <span style={{ fontSize: 12, color: "#475569", fontWeight: 600, background: "#f1f5f9", padding: "4px 9px", borderRadius: 7 }}>
+              交易日 {detail?.date || overview?.date}
+            </span>
+          )}
           {isDetailMode && (
             <button type="button" className="sbb-back-btn" onClick={handleBackToOverview}>
               <ArrowLeft size={13} /> 返回全市场活跃板块总览
@@ -361,6 +366,23 @@ export default function SectorBullBearPanel({
           </button>
         </div>
       </div>
+
+      {date && (detail?.date || overview?.date) && (detail?.date || overview?.date) !== date && (
+        <div
+          role="status"
+          style={{
+            padding: "8px 12px",
+            borderRadius: 9,
+            background: "#fffbeb",
+            border: "1px solid #fcd34d",
+            color: "#92400e",
+            fontSize: 12.5,
+            fontWeight: 600,
+          }}
+        >
+          ⚠ {date} 为休市 / 非交易日，当前已自动展示最近交易日 <b>{detail?.date || overview?.date}</b> 的板块多空数据。
+        </div>
+      )}
 
       {showRules && (
         <div className="sbb-rules-drawer">

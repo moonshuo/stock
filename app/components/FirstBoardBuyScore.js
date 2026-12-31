@@ -891,6 +891,23 @@ export default function FirstBoardBuyScore({
         );
       })()}
 
+      {subMode === "single" && !forceLive && date && payload?.signalDate && payload.signalDate !== date && (
+        <div
+          role="status"
+          style={{
+            padding: "8px 12px",
+            borderRadius: 9,
+            background: "#fffbeb",
+            border: "1px solid #fcd34d",
+            color: "#92400e",
+            fontSize: 12.5,
+            fontWeight: 600,
+          }}
+        >
+          ⚠ {date} 为休市 / 非交易日，当前已自动展示最近交易日 <b>{payload.signalDate}</b> 的买入评分数据。
+        </div>
+      )}
+
       {error && <div role="alert" className="fbbs-error">{error}</div>}
 
       {loading ? (

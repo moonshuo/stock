@@ -692,12 +692,18 @@ export default function FirstBoardWatchScore({
   }
 
   const s = payload?.summary || {};
-  const effectiveDate = date || payload?.date || "";
+  const effectiveDate = payload?.date || date || "";
 
   return (
     <div className="fbws-root">
       <div className="fbws-toolbar">
         <div className="fbws-stats-strip">
+          {payload?.date && (
+            <div className="fbws-stat">
+              <span className="fbws-stat-label">交易日</span>
+              <span className="fbws-stat-value" style={{ fontSize: 13 }}>{payload.date}</span>
+            </div>
+          )}
           <div className="fbws-stat">
             <span className="fbws-stat-label">A级重点</span>
             <span className="fbws-stat-value is-a">{s.gradeACount ?? 0}</span>
@@ -773,6 +779,23 @@ export default function FirstBoardWatchScore({
           </button>
         </div>
       </div>
+
+      {date && payload?.date && payload.date !== date && (
+        <div
+          role="status"
+          style={{
+            padding: "8px 12px",
+            borderRadius: 9,
+            background: "#fffbeb",
+            border: "1px solid #fcd34d",
+            color: "#92400e",
+            fontSize: 12.5,
+            fontWeight: 600,
+          }}
+        >
+          ⚠ {date} 为休市 / 非交易日，当前已自动展示最近交易日 <b>{payload.date}</b> 的观察评分数据。
+        </div>
+      )}
 
       {showRules && (
         <div className="fbws-rules-drawer">
