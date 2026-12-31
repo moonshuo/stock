@@ -110,3 +110,48 @@ test("summarizeBacktestBuckets 正确统计晋级率与盈亏", () => {
   assert.equal(skip.count, 1);
   assert.equal(skip.promoteRate, 100);
 });
+
+test("scoreBuyCandidate 防御性剔除 ST 标杆", () => {
+  const candidate = { code: "603876", name: "鼎胜新材", totalScore: 71, grade: "B" };
+  const res = scoreBuyCandidate({
+    candidate,
+    tQuote: { open: 10.18, preClose: 10, close: 10.2, high: 10.4, low: 10.0, openPct: 1.8, pct: 2.0 },
+    unionBulls: [{ code: "002547", name: "*ST春兴", totalScore: 80, metrics: { limitRatio: 10 } }],
+    unionBears: [
+      { code: "600135", name: "乐凯胶片", totalScore: 62, metrics: { limitRatio: 10 } },
+      { code: "002501", name: "*ST利源", totalScore: 55, metrics: { limitRatio: 10 } },
+    ],
+    peerQuotesMap: new Map([
+      ["600135", { openPct: -5.41, limitRatio: 10 }],
+      ["002501", { openPct: -10.0, limitRatio: 10 }],
+      ["002547", { openPct: 5.0, limitRatio: 10 }],
+    ]),
+  });
+  assert.equal(res.sectorSnapshot.topBears.some((p) => p.name.includes("ST")), false);
+  assert.equal(res.sectorSnapshot.topBulls.some((p) => p.name.includes("ST")), false);
+  assert.equal(res.dimensions.bearRecovery.score, 11);
+});
+
+test("空头弱转强竞价分采用连续线性递增（-5.41% 不再断崖归零）", () => {
+  const candidate = { code: "603906", name: "龙蟠科技", totalScore: 80, grade: "A" };
+  const tQuote = { open: 10.19, preClose: 10, close: 10.3, high: 10.4, low: 10.0, openPct: 1.9, pct: 3.0 };
+  const scoreAt = (openPct) =>
+    scoreBuyCandidate({
+      candidate,
+      tQuote,
+      unionBulls: [],
+      unionBears: [{ code: "600135", name: "乐凯胶片", totalScore: 62, metrics: { limitRatio: 10 } }],
+      peerQuotesMap: new Map([["600135", { openPct, limitRatio: 10 }]]),
+    }).dimensions.bearRecovery.score;
+
+  const s10 = scoreAt(-10);
+  const s541 = scoreAt(-5.41);
+  const s3 = scoreAt(-3);
+  const s0 = scoreAt(0);
+  const s25 = scoreAt(2.5);
+  const s35 = scoreAt(3.5);
+  assert.equal(s10, 0);
+  assert.equal(s541, 11);
+  assert.ok(s10 < s541 && s541 < s3 && s3 < s0 && s0 < s25 && s25 < s35,
+    `期望严格递增: ${s10} < ${s541} < ${s3} < ${s0} < ${s25} < ${s35}`);
+});

@@ -192,3 +192,50 @@ test("最大多头：早盘秒板与一字板高于午后板，并集池正常�
   assert.equal(res.bears.length, 1);
   assert.equal(res.bears[0].code, "603105");
 });
+
+test("ST/*ST 股被严格剔除出多头/空头标杆池", () => {
+  const hist = Array.from({ length: 15 }, () => ({ pct: 0.2, vol: 5_000_000 }));
+  const stBear = extractStockMetrics({
+    code: "002501",
+    name: "*ST利源",
+    rawBars: makeBars([...hist, { pct: -10, vol: 12_000_000 }, { pct: -10, vol: 12_000_000 }]),
+  });
+  const stBull = extractStockMetrics({
+    code: "002547",
+    name: "ST春兴",
+    rawBars: makeBars([...hist, { pct: 10, vol: 12_000_000 }, { pct: 10, vol: 12_000_000 }]),
+  });
+  assert.equal(scoreBearCandidate(stBear), null);
+  assert.equal(scoreBullCandidate(stBull), null);
+  const pool = scorePoolBullBear(
+    ["002501", "002547"],
+    new Map([["002501", stBear], ["002547", stBull]]),
+    new Map(),
+    { minScore: 10 },
+  );
+  assert.equal(pool.bears.length, 0);
+  assert.equal(pool.bulls.length, 0);
+});
+
+test("空头评分随回落幅度与跌幅连续单调递增（无阶梯死区）", () => {
+  const hist = [
+    ...Array.from({ length: 14 }, () => ({ pct: 0.3, vol: 8_000_000 })),
+    { pct: 10, vol: 12_000_000 },
+    { pct: 10, vol: 14_000_000 },
+  ];
+  const makeBroken = (closePct) =>
+    scoreBearCandidate(extractStockMetrics({
+      code: "600888",
+      name: "测试炸板",
+      rawBars: makeBars([...hist, { openPct: 6, highExtra: 4, pct: closePct, vol: 25_000_000, amt: 800_000_000 }]),
+    }));
+  const b1 = makeBroken(5.0);
+  const b2 = makeBroken(2.0);
+  const b3 = makeBroken(-1.0);
+  const b4 = makeBroken(-5.0);
+  assert.ok(b1 && b2 && b3 && b4);
+  assert.ok(
+    b1.totalScore < b2.totalScore && b2.totalScore < b3.totalScore && b3.totalScore < b4.totalScore,
+    `期望严格递增: ${b1.totalScore} < ${b2.totalScore} < ${b3.totalScore} < ${b4.totalScore}`,
+  );
+});
