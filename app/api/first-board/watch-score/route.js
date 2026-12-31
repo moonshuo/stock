@@ -392,7 +392,7 @@ export async function GET(request) {
         windowDays: parquetList.length,
         rules: {
           board: "仅主板（10cm）",
-          circMvRangeYi: [30, 300],
+          circMvRangeYi: [25, 300],
           highPositionFilter: "未启用",
           sectorScope: "全部产业二级板块 + 全部自定义题材并集去重",
           weights: { position: 25, volume: 25, pattern: 25, quality: 15, sector: 10 },

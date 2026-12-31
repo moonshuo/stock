@@ -777,7 +777,7 @@ export default function FirstBoardWatchScore({
       {showRules && (
         <div className="fbws-rules-drawer">
           <span><b>版本：</b>观察评分 V{payload?.version}</span>
-          <span><b>范围：</b>沪深主板 10cm 首板 · 流通市值 30~300 亿</span>
+          <span><b>范围：</b>沪深主板 10cm 首板 · 流通市值 25~300 亿</span>
           <span><b>板块口径：</b>板块助攻（10分）与最大多头/空头弹窗统一按「<b>全部产业二级板块 + 全部自定义题材并集去重</b>」计算</span>
           <span><b>权重：</b>低位安全 25 · 先期量能 25 · 形态匹配 25（形态B首板蓄势优先）· 首板质量 15 · 板块助攻 10</span>
           <span><b>分级：</b>A 级重点（≥80 分）· B 级备选（65~79 分）</span>

@@ -72,7 +72,9 @@ assert.ok(resB.totalScore >= 80, `形态B应达到A级，实际=${resB.totalScor
 // 4. 流通市值边界过滤
 const resSmallMv = scoreWatchCandidate({ code: "002368", name: "测试", bars: buildPatternB(), circMvYi: 20 });
 assert.equal(resSmallMv.eligible, false);
-assert.match(resSmallMv.filterReason, /30~300/);
+assert.match(resSmallMv.filterReason, /25~300/);
+const res28Mv = scoreWatchCandidate({ code: "001257", name: "盛龙股份", bars: buildPatternB(), circMvYi: 28.5 });
+assert.equal(res28Mv.eligible, true, "28.5 亿应满足 25~300 亿门槛");
 
 const resBigMv = scoreWatchCandidate({ code: "002368", name: "测试", bars: buildPatternB(), circMvYi: 350 });
 assert.equal(resBigMv.eligible, false);
