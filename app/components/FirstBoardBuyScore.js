@@ -842,7 +842,7 @@ export default function FirstBoardBuyScore({
       {showRules && (
         <div className="fbbs-rules-drawer">
           <span><b>候选来源：</b>昨日（T-1）一进二观察评分入选 A/B 级的主板首板（可勾选包含全部主板首板）。</span>
-          <span><b>参与门槛：</b>竞价与盘中统一只参与 <b>涨幅 ≤ 3.5% 且未封死涨停 / 非一字</b>；超 3.5% 或封板归入「跟踪/对照」。</span>
+          <span><b>参与门槛：</b>开盘竞价只参与 <b>涨幅 ≤ 3.5%（非一字）</b>；盘中监测放宽至 <b>涨幅 ≤ 5%（未封死涨停）</b>；超阈或封板归入「跟踪/对照」。</span>
           <span><b>多空口径：</b>取昨日统一并集池（产业二级板块 + 自定义题材并集，<strong>自动剔除 ST 标杆</strong>）的 <b>前 30% 空头</b> 与 <b>前 30% 多头</b>。</span>
           <span><b>权重分配：</b>空头弱转强 <b>30</b>（连续线性评分，无断崖归零；昨日无空头 = 强一致给 <b>6/30</b>）· 多头高开共振 <b>25</b>（连续线性：幅度15+红开率10）· 自身竞价 <b>25</b>（开盘分连续线性）· 昨日观察底子 <b>20</b>。</span>
           <span><b>风控分级：</b>核心空头核按钮 -15 / 核心多头掉队 -12 / 自身大低开 -15；S 级≥80 · A 级 68~79 · B 级 55~67 · C 级&lt;55。</span>
@@ -1019,7 +1019,7 @@ export default function FirstBoardBuyScore({
             <div className="fbbs-stat"><span>S级强共振</span><b className="is-s">{intradayPayload.summary?.gradeSCount ?? 0}</b></div>
             <div className="fbbs-stat"><span>A级可介入</span><b className="is-a">{intradayPayload.summary?.gradeACount ?? 0}</b></div>
             <div className="fbbs-stat"><span>B级观察</span><b className="is-b">{intradayPayload.summary?.gradeBCount ?? 0}</b></div>
-            <div className="fbbs-stat"><span>超3.5%/封板跟踪</span><b className="muted">{intradayPayload.summary?.trackedCount ?? 0}</b></div>
+            <div className="fbbs-stat"><span>超5%/封板跟踪</span><b className="muted">{intradayPayload.summary?.trackedCount ?? 0}</b></div>
             <div className="fbbs-stat"><span>今日新信号</span><b className="up">{intradayPayload.events?.length ?? 0}</b></div>
             <button
               type="button"
@@ -1072,7 +1072,7 @@ export default function FirstBoardBuyScore({
             return (
               <>
                 {shown.length === 0 ? (
-                  <div className="fbbs-empty">当前盘中暂无达到 S/A/B 级的可参与标的（≤ 3.5% 且未封板）。</div>
+                  <div className="fbbs-empty">当前盘中暂无达到 S/A/B 级的可参与标的（≤ 5% 且未封板）。</div>
                 ) : (
                   <div className="fbbs-grid">
                     {shown.map((item) => (
@@ -1108,7 +1108,7 @@ export default function FirstBoardBuyScore({
                 <div className="fbbs-collapse">
                   <button type="button" className="fbbs-collapse-btn" onClick={() => setShowTracked((v) => !v)}>
                     {showTracked ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-                    盘中已超 3.5% / 已封板跟踪（不追高 · {tracked.length} 只）
+                    盘中已超 5% / 已封板跟踪（不追高 · {tracked.length} 只）
                   </button>
                   {showTracked && (
                     <div className="fbbs-collapse-body">

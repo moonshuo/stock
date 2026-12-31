@@ -73,9 +73,14 @@ test("统一并集池正确合并多产业与多题材并排除管理分组", ()
 
   const index = buildUnifiedSectorIndex(topicsData, sectorMapData);
   const pool = index.getStockUnionPool("603103");
-  assert.deepEqual(pool.codes.sort(), ["300413", "601595", "603103"]);
-  assert.equal(pool.groups.length, 2);
-  assert.equal(pool.codeToMatchedGroups.get("300413").length, 2);
+  assert.deepEqual(pool.codes.sort(), ["300413", "603103"]);
+  assert.equal(pool.groups.length, 1);
+  assert.equal(pool.groups[0].key, "topic:AI短剧");
+  assert.equal(pool.codeToMatchedGroups.get("300413").length, 1);
+  const fallbackPool = index.getStockUnionPool("601595");
+  assert.deepEqual(fallbackPool.codes.sort(), ["300413", "601595", "603103"]);
+  assert.equal(fallbackPool.groups.length, 1);
+  assert.equal(fallbackPool.groups[0].key, "sector:消费/文化传媒与娱乐");
   assert.equal(index.groupToCodes.has("topic:未分类题材库"), false);
   assert.equal(index.groupToCodes.has("topic:总结位"), false);
   assert.equal(index.groupToCodes.has("topic:动态仓"), false);

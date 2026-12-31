@@ -2,11 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { scoreIntradayCandidate } from "../lib/first-board-intraday-score.js";
 
-test("盘中涨幅门槛严格卡在 3.5% 且封死涨停不提示追板", () => {
+test("盘中涨幅门槛放宽至 5% 且封死涨停不提示追板", () => {
   const candidate = { code: "603906", name: "龙蟠科技", totalScore: 80, grade: "A", watchAmountYi: 10 };
   const ok = scoreIntradayCandidate({
     candidate,
-    liveQuote: { open: 10, preClose: 10, close: 10.35, high: 10.4, low: 9.9, openPct: 0, pct: 3.5, amount: 4e8 },
+    liveQuote: { open: 10, preClose: 10, close: 10.5, high: 10.55, low: 9.9, openPct: 0, pct: 5.0, amount: 4e8 },
     unionBulls: [],
     unionBears: [],
     peerQuotesMap: new Map(),
@@ -15,14 +15,14 @@ test("盘中涨幅门槛严格卡在 3.5% 且封死涨停不提示追板", () =>
 
   const over = scoreIntradayCandidate({
     candidate,
-    liveQuote: { open: 10, preClose: 10, close: 10.38, high: 10.45, low: 9.9, openPct: 0, pct: 3.8, amount: 4e8 },
+    liveQuote: { open: 10, preClose: 10, close: 10.53, high: 10.58, low: 9.9, openPct: 0, pct: 5.3, amount: 4e8 },
     unionBulls: [],
     unionBears: [],
     peerQuotesMap: new Map(),
   });
   assert.equal(over.eligible, false);
   assert.equal(over.grade, "SKIP");
-  assert.match(over.filterReason, /> 3\.5%/);
+  assert.match(over.filterReason, /> 5%/);
 
   const sealed = scoreIntradayCandidate({
     candidate,
@@ -90,4 +90,16 @@ test("盘中冲高回落 >= 3.5% 触发风控扣分并禁止评为 S/A", () => {
   assert.notEqual(res.grade, "S");
   assert.notEqual(res.grade, "A");
   assert.equal(res.isNewSignal, false);
+});
+
+test("观察底子分 watchBaseScore 与开盘竞价买入评分口径一致", () => {
+  const res = scoreIntradayCandidate({
+    candidate: { code: "000837", name: "秦川机床", totalScore: 67, grade: "B", watchAmountYi: 8 },
+    liveQuote: { open: 9.74, preClose: 10, close: 10.397, high: 10.42, low: 9.7, openPct: -2.6, pct: 3.97, amount: 4e8 },
+    unionBulls: [],
+    unionBears: [],
+    peerQuotesMap: new Map(),
+  });
+  assert.equal(res.eligible, true);
+  assert.equal(res.dimensions.watchBase.score, 13);
 });
