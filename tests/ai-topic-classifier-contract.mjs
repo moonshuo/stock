@@ -5,7 +5,9 @@ import {
   classifyQuotaError,
   fallbackRuleClassify,
   filterGenericReasonTags,
+  buildPointInTimeConceptRegistry,
   buildPointInTimeTopics,
+  stripLifecycleMembersFromTopics,
   extractStockTopicsFromTree,
   pruneExpiredTransientMembers,
   reconcileTransientOnNewSignal,
@@ -335,4 +337,84 @@ test("点时题材还原：历史已过期短期炒作股在当时日期准确�
     maxIdleTradingDays: 20,
   });
   assert.equal(extractStockTopicsFromTree(pitNow.topicsData, "002685", pitNow.signalMetaByCode).length, 0);
+});
+
+test("双池零未来函数：持久高相关股保留不动，12月短期炒作股与新概念链接在8月回测中完全不可见", () => {
+  const topicsData = {
+    version: 1,
+    topics: [
+      {
+        title: "电池",
+        children: [
+          { node_type: "stock", stock_code: "300750", stock_name: "宁德时代" },
+          { node_type: "stock", stock_code: "002888", stock_name: "高相关核心股" },
+          { node_type: "stock", stock_code: "002999", stock_name: "B股短期炒作" },
+        ],
+      },
+    ],
+  };
+  const lifecycleStore = {
+    version: 1,
+    members: {
+      "002888|电池": {
+        code: "002888",
+        name: "高相关核心股",
+        rootTopic: "电池",
+        kind: "permanent",
+        firstSeenDate: "2026-12-10",
+        lastSignalDate: "2026-12-10",
+      },
+      "002999|电池": {
+        code: "002999",
+        name: "B股短期炒作",
+        rootTopic: "电池",
+        kind: "transient",
+        firstSeenDate: "2026-12-10",
+        lastSignalDate: "2026-12-10",
+      },
+    },
+  };
+  const conceptRegistry = {
+    concepts: {
+      锂电池: { id: "C1", name: "锂电池", firstSeenDate: "2024-01-01", highRelCodes: ["300750", "002888"] },
+      固态新概念: { id: "C2", name: "固态新概念", firstSeenDate: "2026-12-10", highRelCodes: ["002999"] },
+    },
+    topicConceptLinks: {
+      电池: ["锂电池", "固态新概念"],
+    },
+    linkFirstSeen: {
+      电池: { 锂电池: "2024-01-01", 固态新概念: "2026-12-10" },
+    },
+  };
+
+  // 8月回测：持久高相关核心股(002888)与手工股(300750)保留不动；短期炒作B股(002999)与固态新概念不可见
+  const augTopics = buildPointInTimeTopics({
+    topicsData,
+    lifecycleStore,
+    asOfDate: "2026-08-15",
+  });
+  const augBatteryCodes = augTopics.topicsData.topics[0].children.map((c) => c.stock_code).sort();
+  assert.deepEqual(augBatteryCodes, ["002888", "300750"]);
+
+  const augConcepts = buildPointInTimeConceptRegistry({ conceptRegistry, asOfDate: "2026-08-15" });
+  assert.deepEqual(augConcepts.topicConceptLinks["电池"], ["锂电池"]);
+  assert.equal("固态新概念" in augConcepts.concepts, false);
+
+  // 12月回测：短期炒作B股与固态新概念均正常可见
+  const decTopics = buildPointInTimeTopics({
+    topicsData,
+    lifecycleStore,
+    asOfDate: "2026-12-15",
+  });
+  const decBatteryCodes = decTopics.topicsData.topics[0].children.map((c) => c.stock_code);
+  assert.ok(decBatteryCodes.includes("002999"));
+  assert.ok(decBatteryCodes.includes("002888"));
+
+  const decConcepts = buildPointInTimeConceptRegistry({ conceptRegistry, asOfDate: "2026-12-15" });
+  assert.deepEqual(decConcepts.topicConceptLinks["电池"], ["锂电池", "固态新概念"]);
+  assert.equal("固态新概念" in decConcepts.concepts, true);
+
+  // stripLifecycleMembersFromTopics：仅剥离短期炒作股(transient)，保留持久高相关股(permanent)与手工静态股
+  const stripped = stripLifecycleMembersFromTopics(topicsData, lifecycleStore);
+  assert.deepEqual(stripped.topicsData.topics[0].children.map((c) => c.stock_code).sort(), ["002888", "300750"]);
 });
