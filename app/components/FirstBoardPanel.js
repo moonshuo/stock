@@ -74,7 +74,7 @@ function boardBadgeStyle(limitType) {
   return { bg: "#fee2e2", fg: "#991b1b", border: "#f87171" };
 }
 
-export default function FirstBoardPanel({ stocks = [], onExit }) {
+export default function FirstBoardPanel({ stocks = [], onExit, onOpenOneToTwo }) {
   const [date, setDate] = useState("");
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -759,9 +759,6 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
               { key: "all", label: `全部 (${summary?.firstBoardCount ?? 0})` },
               { key: "classified", label: `已归类题材 (${summary?.classifiedCount ?? 0})` },
               { key: "unclassified", label: `未分类题材库 (${summary?.unclassifiedCount ?? 0})` },
-              { key: "watch-score", label: "一进二观察评分" },
-              { key: "buy-score", label: "一进二买入评分" },
-              { key: "bull-bear", label: "板块多空标杆" },
             ].map((tab) => {
               const active = viewMode === tab.key;
               return (
@@ -784,7 +781,28 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
                 </button>
               );
             })}
-            {viewMode !== "watch-score" && viewMode !== "buy-score" && viewMode !== "bull-bear" && (
+            {onOpenOneToTwo && (
+              <button
+                type="button"
+                onClick={onOpenOneToTwo}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 4,
+                  padding: "6px 11px",
+                  borderRadius: 8,
+                  border: "1px solid #bfdbfe",
+                  background: "#eff6ff",
+                  color: "#1d4ed8",
+                  fontWeight: 600,
+                  fontSize: 12.5,
+                  cursor: "pointer",
+                }}
+              >
+                一进二 →
+              </button>
+            )}
+            {true && (
               <>
                 <span style={{ width: 1, height: 16, background: "#e2e8f0", margin: "0 4px" }} />
                 {["ALL", "10cm", "20cm", "30cm"].map((b) => {
@@ -895,44 +913,7 @@ export default function FirstBoardPanel({ stocks = [], onExit }) {
         </div>
       )}
 
-      {viewMode === "watch-score" ? (
-        <FirstBoardWatchScore
-          key={`ws-${classifyVersion}`}
-          date={date || data?.date || ""}
-          keyword={keyword}
-          selectedCode={selectedStock?.code || ""}
-          onSelectStock={setSelectedStock}
-          onOpenBullBear={(code) => {
-            setBullBearFocusCode(code);
-            setViewMode("bull-bear");
-          }}
-        />
-      ) : viewMode === "buy-score" ? (
-        <FirstBoardBuyScore
-          key={`bs-${classifyVersion}`}
-          date={date || data?.date || ""}
-          keyword={keyword}
-          selectedCode={selectedStock?.code || ""}
-          onSelectStock={setSelectedStock}
-          onTopicsUpdated={() => {
-            loadFirstBoards(date || data?.date || "");
-            loadCustomTopicsTree();
-          }}
-          onOpenBullBear={(code) => {
-            setBullBearFocusCode(code);
-            setViewMode("bull-bear");
-          }}
-        />
-      ) : viewMode === "bull-bear" ? (
-        <SectorBullBearPanel
-          key={`bb-${classifyVersion}`}
-          date={date || data?.date || ""}
-          focusCode={bullBearFocusCode}
-          onClearFocus={() => setBullBearFocusCode("")}
-          selectedCode={selectedStock?.code || ""}
-          onSelectStock={setSelectedStock}
-        />
-      ) : loading ? (
+      {loading ? (
         <div style={{ padding: 36, textAlign: "center", color: "#64748b", background: "#fff", borderRadius: 12, border: "1px solid #d8e0e8" }}>
           正在加载首板涨停与题材归类…
         </div>

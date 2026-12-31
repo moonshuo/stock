@@ -27,9 +27,11 @@ export async function GET(request) {
     const ifNoneMatch = request?.headers?.get("if-none-match");
 
     if (isBacktest) {
-      const days = Math.max(3, Math.min(30, Number(searchParams.get("days")) || 15));
+      const days = Math.max(3, Math.min(120, Number(searchParams.get("days")) || 15));
+      const startDate = (searchParams.get("startDate") || "").trim();
       const endDate = (searchParams.get("endDate") || "").trim();
       const payload = await runMultiDayBuyBacktest({
+        startDateParam: startDate,
         endDateParam: endDate,
         days,
         includeAllWatch,

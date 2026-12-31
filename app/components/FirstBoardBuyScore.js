@@ -494,6 +494,10 @@ export default function FirstBoardBuyScore({
   const [showSkipped, setShowSkipped] = useState(false);
 
   const [backtestDays, setBacktestDays] = useState(15);
+  const [btMode, setBtMode] = useState("preset"); // preset | range
+  const [btStartInput, setBtStartInput] = useState("");
+  const [btEndInput, setBtEndInput] = useState("");
+  const [btQuery, setBtQuery] = useState({ mode: "preset", days: 15, startDate: "", endDate: "" });
   const [btFilter, setBtFilter] = useState("SA"); // SA | ALL | S | SKIP
 
   const [payload, setPayload] = useState(null);
@@ -578,14 +582,20 @@ export default function FirstBoardBuyScore({
       .catch(() => {});
   }, []);
 
-  // 拉取多日回测
+  // 拉取多日回测（支持预设天数与任意自定义起止日期区间）
   useEffect(() => {
     if (subMode !== "backtest") return;
     let cancelled = false;
     setLoading(true);
     setError("");
-    const params = new URLSearchParams({ backtest: "1", days: String(backtestDays) });
-    if (date) params.set("endDate", date);
+    const params = new URLSearchParams({ backtest: "1" });
+    if (btQuery.mode === "range" && btQuery.startDate && btQuery.endDate) {
+      params.set("startDate", btQuery.startDate);
+      params.set("endDate", btQuery.endDate);
+    } else {
+      params.set("days", String(btQuery.days || backtestDays));
+      if (date) params.set("endDate", date);
+    }
     if (includeAll) params.set("includeAll", "1");
     fetch(`/api/first-board/buy-score?${params.toString()}`, { cache: "no-cache" })
       .then(async (res) => {
@@ -596,6 +606,8 @@ export default function FirstBoardBuyScore({
       .then((json) => {
         if (cancelled) return;
         setBtPayload(json);
+        if (!btStartInput && json?.startDate) setBtStartInput(json.startDate);
+        if (!btEndInput && json?.endDate) setBtEndInput(json.endDate);
         const auto = json?.aiAutoSummary;
         const count = (auto?.newlyClassifiedCount || 0) + (auto?.prunedCount || 0);
         const sig = `bt:${json?.startDate || ""}:${json?.endDate || ""}:${count}`;
@@ -607,7 +619,7 @@ export default function FirstBoardBuyScore({
       .catch((err) => { if (!cancelled) setError(err.message || "历史回测加载失败"); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [subMode, backtestDays, date, includeAll]);
+  }, [subMode, btQuery, date, includeAll]);
 
   const kw = keyword.trim().toLowerCase();
   const matchKw = (x) => {
@@ -756,20 +768,66 @@ export default function FirstBoardBuyScore({
                 </button>
               </div>
             </>
-          ) : (
-            <div className="fbbs-seg">
-              {[10, 15, 20].map((d) => (
+          ) : subMode === "backtest" ? (
+            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+              <div className="fbbs-seg">
+                {[15, 30, 60, 90].map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    className={`fbbs-seg-btn ${btMode === "preset" && backtestDays === d ? "active" : ""}`}
+                    onClick={() => {
+                      setBtMode("preset");
+                      setBacktestDays(d);
+                      setBtQuery({ mode: "preset", days: d, startDate: "", endDate: "" });
+                    }}
+                  >
+                    近{d}日
+                  </button>
+                ))}
+              </div>
+              <div className="fbbs-bt-range">
+                <input
+                  type="date"
+                  value={btStartInput}
+                  min={btPayload?.availableMinDate || undefined}
+                  max={btEndInput || btPayload?.availableMaxDate || undefined}
+                  onChange={(e) => setBtStartInput(e.target.value)}
+                  className="fbbs-date-input"
+                  aria-label="回测起始日期"
+                />
+                <span className="fbbs-muted">~</span>
+                <input
+                  type="date"
+                  value={btEndInput}
+                  min={btStartInput || btPayload?.availableMinDate || undefined}
+                  max={btPayload?.availableMaxDate || undefined}
+                  onChange={(e) => setBtEndInput(e.target.value)}
+                  className="fbbs-date-input"
+                  aria-label="回测截止日期"
+                />
                 <button
-                  key={d}
                   type="button"
-                  className={`fbbs-seg-btn ${backtestDays === d ? "active" : ""}`}
-                  onClick={() => setBacktestDays(d)}
+                  className={`fbbs-action-btn ${btMode === "range" ? "active" : ""}`}
+                  onClick={() => {
+                    if (!btStartInput || !btEndInput) {
+                      setError("请先选择回测起止日期");
+                      return;
+                    }
+                    if (btStartInput > btEndInput) {
+                      setError("回测起始日期不能晚于截止日期");
+                      return;
+                    }
+                    setError("");
+                    setBtMode("range");
+                    setBtQuery({ mode: "range", days: 0, startDate: btStartInput, endDate: btEndInput });
+                  }}
                 >
-                  近{d}日
+                  开始回测
                 </button>
-              ))}
+              </div>
             </div>
-          )}
+          ) : null}
 
           <button
             type="button"
@@ -838,7 +896,9 @@ export default function FirstBoardBuyScore({
       {loading ? (
         <div className="fbbs-empty">
           {subMode === "backtest"
-            ? `正在运行近 ${backtestDays} 个交易日批量历史回测（聚合全市场开盘竞价与并集多空）…`
+            ? (btQuery.mode === "range"
+              ? `正在运行 ${btQuery.startDate} ~ ${btQuery.endDate} 自定义区间历史回测（聚合全市场开盘竞价与并集多空）…`
+              : `正在运行近 ${btQuery.days || backtestDays} 个交易日批量历史回测（聚合全市场开盘竞价与并集多空）…`)
             : "正在计算一进二竞价买入评分…"}
         </div>
       ) : subMode === "single" && payload ? (
@@ -1037,6 +1097,11 @@ export default function FirstBoardBuyScore({
         </>
       ) : subMode === "backtest" && btPayload ? (
         <div className="fbbs-backtest">
+          {btPayload.clamped && (
+            <div style={{ padding: "8px 12px", borderRadius: 8, background: "#fffbeb", border: "1px solid #fcd34d", color: "#92400e", fontSize: 12 }}>
+              所选区间超过单次上限，已自动截取该区间最近 <b>{btPayload.maxTradingDays || 120}</b> 个交易日（{btPayload.startDate} ~ {btPayload.endDate}）进行回测。
+            </div>
+          )}
           <BacktestBucketsTable buckets={btPayload.buckets || []} />
 
           <div className="fbbs-bt-bar">

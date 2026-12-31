@@ -682,3 +682,22 @@
   line-height: 1.45;
   cursor: pointer;
 }
+
+.fbbs-bt-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+
+.fbbs-date-input {
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 3px 6px;
+  font-size: 12px;
+  color: #1e293b;
+  background: #fff;
+}
