@@ -949,6 +949,8 @@ export default function FirstBoardBuyScore({
               <div className="fbbs-collapse-body">
                 {singleLists.c.length === 0 ? (
                   <div className="fbbs-muted">无</div>
+                ) : layoutMode === "table" ? (
+                  <BuyTable items={singleLists.c} selectedCode={selectedCode} onSelectStock={onSelectStock} />
                 ) : (
                   <div className="fbbs-grid">
                     {singleLists.c.map((item) => (
@@ -975,8 +977,20 @@ export default function FirstBoardBuyScore({
               <div className="fbbs-collapse-body">
                 {singleLists.skip.length === 0 ? (
                   <div className="fbbs-muted">无</div>
-                ) : (
+                ) : layoutMode === "table" ? (
                   <BuyTable items={singleLists.skip} selectedCode={selectedCode} onSelectStock={onSelectStock} />
+                ) : (
+                  <div className="fbbs-grid">
+                    {singleLists.skip.map((item) => (
+                      <BuyCard
+                        key={item.code}
+                        item={item}
+                        selectedCode={selectedCode}
+                        onSelectStock={onSelectStock}
+                        onOpenBullBear={onOpenBullBear}
+                      />
+                    ))}
+                  </div>
                 )}
               </div>
             )}
