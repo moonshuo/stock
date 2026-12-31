@@ -75,7 +75,7 @@ export default function ExitMonitorPanel({ stocks = [], onExit }) {
 
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [notifyEnabled, setNotifyEnabled] = useState(false);
-  const prevRedCodesRef = useRef(new Set());
+  const prevAlertStateRef = useRef(new Map());
 
   const [selectedStock, setSelectedStock] = useState(null);
   const [showModal, setShowModal] = useState(false);
@@ -121,19 +121,34 @@ export default function ExitMonitorPanel({ stocks = [], onExit }) {
       if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`);
       setData(json);
 
-      // 桌面通知：仅对新进入 🔴 立即清仓 的股票弹一次
-      const curRed = new Set((json.items || []).filter((i) => i.level === "red").map((i) => i.code));
+      // 桌面通知：对新进入 🔴 立即清仓 或 🟠 首次衰竭（先走一部分）各弹一次
+      const nextStates = new Map();
       if (notifyEnabled && typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
         for (const item of json.items || []) {
-          if (item.level === "red" && !prevRedCodesRef.current.has(item.code)) {
+          const exCnt = Number(item.metrics?.exhaustionCount) || 0;
+          const stateKey = `${item.level}:${exCnt}`;
+          nextStates.set(item.code, stateKey);
+          const prevKey = prevAlertStateRef.current.get(item.code) || "";
+          const [prevLevel, prevExStr] = prevKey.split(":");
+          const prevEx = Number(prevExStr) || 0;
+          if (item.level === "red" && prevLevel !== "red") {
             const firstReason = item.reasons?.[0]?.text || "触发清仓信号";
             new Notification(`🔴 立即清仓：${item.name} (${item.code})`, {
               body: firstReason,
             });
+          } else if (item.level === "orange" && exCnt === 1 && prevEx < 1) {
+            const firstReason = item.reasons?.[0]?.text || "首次上攻衰竭，建议先走一部分";
+            new Notification(`🟠 首次衰竭·先走一部分：${item.name} (${item.code})`, {
+              body: firstReason,
+            });
           }
         }
+      } else {
+        for (const item of json.items || []) {
+          nextStates.set(item.code, `${item.level}:${Number(item.metrics?.exhaustionCount) || 0}`);
+        }
       }
-      prevRedCodesRef.current = curRed;
+      prevAlertStateRef.current = nextStates;
     } catch (err) {
       setError(err.message || "加载清仓提醒失败");
     } finally {
@@ -332,10 +347,10 @@ export default function ExitMonitorPanel({ stocks = [], onExit }) {
               <div>
                 <h1 style={{ margin: 0, fontSize: 19, color: "#0f172a", display: "flex", alignItems: "center", gap: 8 }}>
                   <ShieldAlert size={20} color="#dc2626" />
-                  持仓清仓提醒 · 3 时段 × 板块+个股双确认
+                  持仓清仓提醒 v2.0 · 盘中精细量价纪律
                 </h1>
                 <p style={{ margin: "4px 0 0", fontSize: 13, color: "#475569" }}>
-                  结合纯题材多空锚负反馈 + 炸板/高点回落破均线 + 硬止损 + 巨潮公告风险，按「立即清仓 / 逢高减仓 / 持股格局」分级预警
+                  竞价不及预期直接清仓 · 盘中首次上攻衰竭先走一部分 · 二次衰竭全清 · 尾盘未封板全清 · 结合纯题材多空锚与实时分时均线
                 </p>
               </div>
             </div>
@@ -605,6 +620,67 @@ export default function ExitMonitorPanel({ stocks = [], onExit }) {
                       </div>
                     </div>
 
+                    {/* Intraday VWAP / Amt / Exhaustion Bar */}
+                    <div
+                      style={{
+                        display: "flex",
+                        flexWrap: "wrap",
+                        gap: 6,
+                        alignItems: "center",
+                        padding: "6px 9px",
+                        borderRadius: 7,
+                        background: "#f8fafc",
+                        border: "1px solid #e2e8f0",
+                        fontSize: 11.5,
+                      }}
+                    >
+                      <span style={{ color: "#475569" }}>
+                        分时均线 <b>{m.vwap != null ? fmtNum(m.vwap, 3) : "-"}</b>
+                      </span>
+                      {m.vwap != null && (
+                        <span
+                          style={{
+                            padding: "1px 6px",
+                            borderRadius: 4,
+                            fontWeight: 600,
+                            background: m.belowVwap ? "#dcfce7" : "#fee2e2",
+                            color: m.belowVwap ? "#166534" : "#b91c1c",
+                          }}
+                        >
+                          {m.belowVwap ? "均线下" : "均线上"}
+                        </span>
+                      )}
+                      {m.amtRatioPrevDay != null && (
+                        <span style={{ padding: "1px 6px", borderRadius: 4, background: "#fff", border: "1px solid #cbd5e1", color: "#334155" }}>
+                          占昨额 <b>{fmtNum(m.amtRatioPrevDay, 1)}%</b>
+                        </span>
+                      )}
+                      {(() => {
+                        const exCnt = Number(m.exhaustionCount) || 0;
+                        const evs = Array.isArray(m.exhaustionEvents) ? m.exhaustionEvents : [];
+                        const lastEv = evs.length ? evs[evs.length - 1] : null;
+                        if (exCnt >= 2) {
+                          return (
+                            <span style={{ padding: "1px 6px", borderRadius: 4, background: "#fee2e2", color: "#b91c1c", fontWeight: 600 }}>
+                              上攻衰竭 {exCnt} 次{lastEv ? ` (${lastEv.time} 清仓)` : " (清仓)"}
+                            </span>
+                          );
+                        }
+                        if (exCnt === 1) {
+                          return (
+                            <span style={{ padding: "1px 6px", borderRadius: 4, background: "#fef3c7", color: "#92400e", fontWeight: 600 }}>
+                              上攻衰竭 1 次{lastEv ? ` (${lastEv.time} ${fmtPct(lastEv.pct)})` : ""}
+                            </span>
+                          );
+                        }
+                        return (
+                          <span style={{ padding: "1px 6px", borderRadius: 4, background: "#f1f5f9", color: "#64748b" }}>
+                            上攻衰竭 0 次
+                          </span>
+                        );
+                      })()}
+                    </div>
+
                     {/* Reasons */}
                     <div style={{ display: "grid", gap: 5 }}>
                       {(item.reasons || []).map((r, idx) => {
@@ -626,7 +702,7 @@ export default function ExitMonitorPanel({ stocks = [], onExit }) {
                         <span>
                           关联池：{(snap.groups || []).map((g) => g.label).join("、") || "独立股"}（{snap.poolSize || 0} 股）
                         </span>
-                        {m.vwap != null && <span>均价估算 {fmtNum(m.vwap)}</span>}
+                        {Number(m.unsealedStreak) > 0 && <span style={{ color: "#b91c1c", fontWeight: 600 }}>已开板 {m.unsealedStreak} 分钟</span>}
                       </div>
                       {((snap.topBulls || []).length > 0 || (snap.topBears || []).length > 0) && (
                         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
