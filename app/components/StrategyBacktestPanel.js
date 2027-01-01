@@ -32,6 +32,17 @@ function fmtNum(v, digits = 2) {
   return Number.isFinite(Number(v)) ? Number(v).toFixed(digits) : "-";
 }
 
+function timeBadgeStyle(t, dataGranularity) {
+  const hhmm = String(t || "");
+  if (hhmm === "09:25") {
+    return { background: "#f1f5f9", color: "#334155", border: "1px solid #cbd5e1" };
+  }
+  if (hhmm === "15:00" || hhmm === "14:30" || dataGranularity === "daily") {
+    return { background: "#fffbeb", color: "#b45309", border: "1px solid #fcd34d" };
+  }
+  return { background: "#eff6ff", color: "#1d4ed8", border: "1px solid #93c5fd" };
+}
+
 function pnlColor(v) {
   const n = Number(v);
   if (!Number.isFinite(n) || n === 0) return "#475569";
@@ -274,7 +285,7 @@ export default function StrategyBacktestPanel({ stocks = [], onExit }) {
                   买卖整合策略回测 · 一进二 S 级 × 盘中 v2.0 卖出纪律
                 </h1>
                 <p style={{ margin: "4px 0 0", fontSize: 13, color: "#475569" }}>
-                  默认 10 万本金 · 1/4 仓位（100 股取整）· 双边万1手续费 · 严格 A 股 T+1 · 竞价不及预期全清 / 首次衰竭减半 / 二次衰竭全清 / 尾盘未封板全清
+                  默认 10 万本金 · 1/4 仓位（100 股取整）· 双边万1手续费 · 严格 A 股 T+1 · 独立纯净回测池（每次重置基线，零未来污染）
                 </p>
               </div>
             </div>
@@ -503,7 +514,10 @@ export default function StrategyBacktestPanel({ stocks = [], onExit }) {
                             <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
                               <div>
                                 <span style={{ padding: "1px 6px", borderRadius: 4, background: s.sellType === "首次衰竭减仓" ? "#d97706" : "#0f172a", color: "#fff", fontSize: 11, fontWeight: 600, marginRight: 6 }}>
-                                  {s.sellType} {s.time}
+                                  {s.sellType}
+                                </span>
+                                <span style={{ padding: "1px 6px", borderRadius: 4, fontSize: 11.5, fontWeight: 700, marginRight: 6, fontFamily: "monospace", ...timeBadgeStyle(s.time, s.dataGranularity) }}>
+                                  {s.time}
                                 </span>
                                 <button type="button" onClick={() => setSelectedStock({ code: s.code, name: s.name, price: s.price })} style={{ background: "none", border: "none", padding: 0, fontWeight: 700, fontSize: 13.5, color: "#0f172a", cursor: "pointer", textDecoration: "underline", textDecorationColor: "#cbd5e1" }}>
                                   {s.name}
@@ -578,8 +592,13 @@ export default function StrategyBacktestPanel({ stocks = [], onExit }) {
                         </td>
                         <td style={{ padding: "8px 6px", whiteSpace: "nowrap" }}>{t.buyDate}</td>
                         <td style={{ padding: "8px 6px", whiteSpace: "nowrap" }}>
-                          {t.sellDate} {t.time}
-                          <div style={{ fontSize: 11, color: "#64748b" }}>{t.dataGranularity === "5m" ? "5m分时" : "日线回退"} · {t.holdingDays}天</div>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                            <span>{t.sellDate}</span>
+                            <span style={{ padding: "1px 6px", borderRadius: 4, fontSize: 11.5, fontWeight: 700, fontFamily: "monospace", ...timeBadgeStyle(t.time, t.dataGranularity) }}>
+                              {t.time}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>{t.dataGranularity === "5m" ? "5m分时" : "日线回退"} · 持仓{t.holdingDays}天</div>
                         </td>
                         <td style={{ padding: "8px 6px", whiteSpace: "nowrap" }}>{t.sellType}</td>
                         <td style={{ padding: "8px 6px", whiteSpace: "nowrap" }}>{fmtNum(t.buyPrice)} → {fmtNum(t.price)}</td>

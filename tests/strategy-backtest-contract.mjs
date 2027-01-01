@@ -1,3 +1,4 @@
+import { buildCleanPermanentBacktestBaseline, buildEphemeralConceptRegistry } from "../lib/ai-topic-classifier.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { simulatePortfolioBacktest } from "../lib/strategy-backtest-service.js";
@@ -233,4 +234,52 @@ test("封死涨停隔夜持有至 T+2；竞价大幅低开 09:25 直接全清", 
   assert.equal(res.dailyLogs[2].sellEvents[0].time, "09:25");
   assert.equal(res.dailyLogs[2].sellEvents[0].sellType, "竞价清仓");
   assert.equal(res.dailyLogs[2].sellEvents[0].price, 11.7);
+});
+
+test("buildCleanPermanentBacktestBaseline 彻底剥离 AI permanent/transient 与决策记录，仅保留手工核心题材", () => {
+  const liveTopics = {
+    version: 1,
+    topics: [
+      {
+        title: "电池",
+        children: [
+          { node_type: "stock", stock_code: "300750", title: "宁德时代" },
+          { node_type: "stock", stock_code: "603113", title: "AI永久入库股" },
+          { node_type: "stock", stock_code: "603999", title: "AI临时入库股" },
+        ],
+      },
+      {
+        title: "AI新建12月题材",
+        children: [{ node_type: "stock", stock_code: "603888", title: "AI新建股" }],
+      },
+    ],
+  };
+  const lifecycle = {
+    version: 1,
+    members: {
+      "603113|电池": { code: "603113", rootTopic: "电池", kind: "permanent" },
+      "603999|电池": { code: "603999", rootTopic: "电池", kind: "transient" },
+    },
+  };
+  const decisions = {
+    version: 1,
+    decisions: {
+      "603888|12月题材": { code: "603888", rootTopic: "AI新建12月题材" },
+    },
+  };
+  const cleaned = buildCleanPermanentBacktestBaseline(liveTopics, lifecycle, decisions);
+  assert.equal(cleaned.keptRootCount, 1);
+  assert.equal(cleaned.keptStockCount, 1);
+  assert.equal(cleaned.topicsData.topics[0].title, "电池");
+  assert.deepEqual(cleaned.topicsData.topics[0].children.map((c) => c.stock_code), ["300750"]);
+
+  const baseConceptPool = {
+    concepts: { 锂电池概念: { codes: ["300750"] }, 十二月新概念: { codes: ["603888"] } },
+    topicConceptLinks: { 电池: ["锂电池概念"] },
+  };
+  const julyEphemeral = buildEphemeralConceptRegistry(baseConceptPool, new Map());
+  assert.deepEqual(Object.keys(julyEphemeral.concepts), ["锂电池概念"]);
+  assert.equal("十二月新概念" in julyEphemeral.concepts, false);
+  // 原基准对象不被污染
+  assert.deepEqual(baseConceptPool.topicConceptLinks["电池"], ["锂电池概念"]);
 });
