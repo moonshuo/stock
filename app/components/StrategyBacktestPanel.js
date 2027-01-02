@@ -285,7 +285,7 @@ export default function StrategyBacktestPanel({ stocks = [], onExit }) {
                   买卖整合策略回测 · 一进二 S 级 × 盘中 v2.0 卖出纪律
                 </h1>
                 <p style={{ margin: "4px 0 0", fontSize: 13, color: "#475569" }}>
-                  默认 10 万本金 · 1/4 仓位（100 股取整）· 双边万1手续费 · 严格 A 股 T+1 · 独立纯净回测池（每次重置基线，零未来污染）
+                  默认 10 万本金 · 1/4 仓位（100 股取整）· 双边万1手续费 · 严格 A 股 T+1 · 高相关主业池跨月复用 · 纯炒作蹭概念股按发生日期严格隔离（零未来泄漏）
                 </p>
               </div>
             </div>
@@ -354,7 +354,7 @@ export default function StrategyBacktestPanel({ stocks = [], onExit }) {
           </div>
           {(data?.aiAutoSummary?.newlyClassifiedCount > 0 || data?.aiAutoSummary?.syncedConceptCount > 0) && (
             <div style={{ fontSize: 12, color: "#1d4ed8", background: "#eff6ff", border: "1px solid #bfdbfe", padding: "6px 10px", borderRadius: 6 }}>
-              本次回测已自动 AI 归类 <b>{data.aiAutoSummary.newlyClassifiedCount || 0}</b> 只首板股、同步 <b>{data.aiAutoSummary.syncedConceptCount || 0}</b> 个高相关概念池（仅在本次内存临时池生效，不污染实盘库与回测基准池）。
+              本次回测已自动 AI 归类 <b>{data.aiAutoSummary.newlyClassifiedCount || 0}</b> 只首板股、同步 <b>{data.aiAutoSummary.syncedConceptCount || 0}</b> 个高相关概念池（高相关主业股与概念池跨月复用；纯炒作蹭概念股仅在发生窗口内临时重放，绝不污染实盘库）。
             </div>
           )}
           {data?.aiAutoSummary?.quotaWarning?.message && (

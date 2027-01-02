@@ -1,4 +1,4 @@
-import { buildCleanPermanentBacktestBaseline, buildEphemeralConceptRegistry, buildPointInTimeTopics } from "../lib/ai-topic-classifier.js";
+import { buildCleanPermanentBacktestBaseline, buildHighRelPermanentBacktestBaseline, buildEphemeralConceptRegistry, buildPointInTimeTopics } from "../lib/ai-topic-classifier.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { simulatePortfolioBacktest } from "../lib/strategy-backtest-service.js";
@@ -346,4 +346,96 @@ test("全自动内存动态建题材与概念激活：<= signalDate 自动可见
   const regAfter = buildEphemeralConceptRegistry(baseConceptPool, pitAfter.activatedConcepts);
   assert.deepEqual(regAfter.topicConceptLinks["电力"], ["火电概念"]);
   assert.deepEqual(baseConceptPool.topicConceptLinks, {});
+});
+
+
+test("v3 高相关基线：永久保留高相关主业股与手工股，彻底剥离纯炒作股且仅在异动窗口重放", () => {
+  const liveTopics = {
+    version: 1,
+    topics: [
+      {
+        title: "电力",
+        children: [
+          { node_type: "text", title: "热电联产", children: [{ node_type: "stock", stock_code: "605011", title: "杭州热电" }] },
+        ],
+      },
+      {
+        title: "可控核聚变",
+        children: [
+          { node_type: "stock", stock_code: "002735", title: "王子新材" },
+        ],
+      },
+      {
+        title: "电池",
+        children: [
+          { node_type: "stock", stock_code: "300750", title: "宁德时代" },
+        ],
+      },
+    ],
+  };
+  const conceptRegistry = {
+    concepts: {
+      电力概念: { id: "C_DL", name: "电力概念", highRelCodes: ["605011", "600011"] },
+      可控核聚变: { id: "C_HF", name: "可控核聚变", highRelCodes: ["601985"] },
+    },
+    topicConceptLinks: {
+      电力: ["电力概念"],
+      可控核聚变: ["可控核聚变"],
+    },
+  };
+  const sectorMapData = { stocks: [] };
+  const lifecycle = {
+    version: 1,
+    members: {
+      "605011|电力": { code: "605011", rootTopic: "电力", kind: "permanent", firstSeenDate: "2026-12-30" },
+      "002735|可控核聚变": { code: "002735", rootTopic: "可控核聚变", kind: "transient", firstSeenDate: "2026-12-10" },
+    },
+  };
+  const decisions = {
+    decisions: {
+      "605011|热电": { code: "605011", name: "杭州热电", rootTopic: "电力", subGroup: "热电联产", source: "deepseek" },
+      "002735|核聚变炒作": { code: "002735", name: "王子新材", rootTopic: "可控核聚变", source: "deepseek" },
+    },
+  };
+
+  const v3 = buildHighRelPermanentBacktestBaseline(liveTopics, conceptRegistry, sectorMapData, {
+    lifecycleStore: lifecycle,
+    decisionsStore: decisions,
+  });
+  assert.equal(v3.removedTransientCount, 1);
+  assert.equal(v3.keptRootCount, 2);
+  assert.equal(v3.keptStockCount, 2);
+  const keptRoots = v3.topicsData.topics.map((t) => t.title).sort();
+  assert.deepEqual(keptRoots, ["电力", "电池"]);
+
+  // 验证纯炒作股 002735 在发生日之前（2026-07-10）不可见，但在 [signalDate .. signalDate+30] 内临时重放可见
+  const historyStore = {
+    version: 1,
+    byDate: {
+      "2026-12-10": { "002735": { name: "王子新材", reason: "核聚变炒作" } },
+    },
+  };
+  const tradingDays = ["2026-07-10", "2026-12-09", "2026-12-10", "2026-12-11"];
+  const pitJuly = buildPointInTimeTopics({
+    topicsData: v3.topicsData,
+    lifecycleStore: { version: 1, members: {} },
+    historyStore,
+    decisionsStore: decisions,
+    tradingDays,
+    asOfDate: "2026-07-10",
+    maxIdleTradingDays: 30,
+  });
+  assert.equal(pitJuly.topicsData.topics.some((t) => t.title === "可控核聚变"), false);
+  assert.equal(pitJuly.topicsData.topics.some((t) => t.title === "电力"), true);
+
+  const pitDec = buildPointInTimeTopics({
+    topicsData: v3.topicsData,
+    lifecycleStore: { version: 1, members: {} },
+    historyStore,
+    decisionsStore: decisions,
+    tradingDays,
+    asOfDate: "2026-12-11",
+    maxIdleTradingDays: 30,
+  });
+  assert.equal(pitDec.topicsData.topics.some((t) => t.title === "可控核聚变"), true);
 });
