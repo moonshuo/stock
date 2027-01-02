@@ -352,6 +352,16 @@ export default function StrategyBacktestPanel({ stocks = [], onExit }) {
               {loading ? "回测计算中…" : "运行回测"}
             </button>
           </div>
+          {(data?.aiAutoSummary?.newlyClassifiedCount > 0 || data?.aiAutoSummary?.syncedConceptCount > 0) && (
+            <div style={{ fontSize: 12, color: "#1d4ed8", background: "#eff6ff", border: "1px solid #bfdbfe", padding: "6px 10px", borderRadius: 6 }}>
+              本次回测已自动 AI 归类 <b>{data.aiAutoSummary.newlyClassifiedCount || 0}</b> 只首板股、同步 <b>{data.aiAutoSummary.syncedConceptCount || 0}</b> 个高相关概念池（仅在本次内存临时池生效，不污染实盘库与回测基准池）。
+            </div>
+          )}
+          {data?.aiAutoSummary?.quotaWarning?.message && (
+            <div style={{ fontSize: 12, color: "#b45309", background: "#fffbeb", border: "1px solid #fcd34d", padding: "6px 10px", borderRadius: 6 }}>
+              {data.aiAutoSummary.quotaWarning.message}
+            </div>
+          )}
           {data?.clamped && (
             <div style={{ fontSize: 12, color: "#b45309", background: "#fffbeb", border: "1px solid #fcd34d", padding: "6px 10px", borderRadius: 6 }}>
               所选区间超过上限 {data.maxTradingDays} 个交易日，已自动截取为 {data.startDate} ~ {data.endDate}。

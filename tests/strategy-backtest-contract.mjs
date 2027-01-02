@@ -1,4 +1,4 @@
-import { buildCleanPermanentBacktestBaseline, buildEphemeralConceptRegistry } from "../lib/ai-topic-classifier.js";
+import { buildCleanPermanentBacktestBaseline, buildEphemeralConceptRegistry, buildPointInTimeTopics } from "../lib/ai-topic-classifier.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { simulatePortfolioBacktest } from "../lib/strategy-backtest-service.js";
@@ -282,4 +282,68 @@ test("buildCleanPermanentBacktestBaseline 彻底剥离 AI permanent/transient �
   assert.equal("十二月新概念" in julyEphemeral.concepts, false);
   // 原基准对象不被污染
   assert.deepEqual(baseConceptPool.topicConceptLinks["电池"], ["锂电池概念"]);
+});
+
+test("全自动内存动态建题材与概念激活：<= signalDate 自动可见，< signalDate 不可见且不污染基准池", () => {
+  const baseTopics = { version: 1, topics: [] };
+  const historyStore = {
+    version: 1,
+    byDate: {
+      "2026-07-10": {
+        "605011": { name: "杭州热电", reason: "热电联产+集中供热" },
+      },
+    },
+  };
+  const decisionsStore = {
+    version: 1,
+    decisions: {
+      "605011|热电联产+集中供热": {
+        code: "605011",
+        name: "杭州热电",
+        rootTopic: "电力",
+        subGroup: "热电联产",
+        conceptName: "电力行业",
+        resolvedConceptName: "火电概念",
+        source: "deepseek",
+      },
+    },
+  };
+  const baseConceptPool = {
+    concepts: {
+      火电概念: { id: "C_HD", name: "火电概念", highRelCodes: ["605011", "600011"] },
+      电池概念: { id: "C_DC", name: "电池概念", highRelCodes: ["300750"] },
+    },
+    topicConceptLinks: {},
+  };
+  const tradingDays = ["2026-07-08", "2026-07-09", "2026-07-10", "2026-07-13"];
+
+  // 07-09 早于信号日：电力题材不存在，概念也不激活
+  const pitBefore = buildPointInTimeTopics({
+    topicsData: baseTopics,
+    lifecycleStore: { version: 1, members: {} },
+    historyStore,
+    decisionsStore,
+    tradingDays,
+    asOfDate: "2026-07-09",
+    maxIdleTradingDays: 30,
+  });
+  assert.equal(pitBefore.topicsData.topics.length, 0);
+  const regBefore = buildEphemeralConceptRegistry(baseConceptPool, pitBefore.activatedConcepts);
+  assert.equal(Object.keys(regBefore.topicConceptLinks).length, 0);
+
+  // 07-10 当日及之后：自动创建「电力/热电联产」并激活「火电概念」，且不污染原 baseConceptPool
+  const pitAfter = buildPointInTimeTopics({
+    topicsData: baseTopics,
+    lifecycleStore: { version: 1, members: {} },
+    historyStore,
+    decisionsStore,
+    tradingDays,
+    asOfDate: "2026-07-13",
+    maxIdleTradingDays: 30,
+  });
+  assert.equal(pitAfter.topicsData.topics.length, 1);
+  assert.equal(pitAfter.topicsData.topics[0].title, "电力");
+  const regAfter = buildEphemeralConceptRegistry(baseConceptPool, pitAfter.activatedConcepts);
+  assert.deepEqual(regAfter.topicConceptLinks["电力"], ["火电概念"]);
+  assert.deepEqual(baseConceptPool.topicConceptLinks, {});
 });
