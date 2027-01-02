@@ -157,7 +157,7 @@ function BuyCard({ item, selectedCode, onSelectStock, onOpenBullBear }) {
       <div className="fbbs-peers">
         <div className="fbbs-peers-head">
           <span>
-            昨日并集前30%标杆（共 {snap.poolSize ?? 0} 股 · 空 {snap.selectedBearCount ?? 0}/{snap.totalBearCount ?? 0} · 多 {snap.selectedBullCount ?? 0}/{snap.totalBullCount ?? 0}）
+            {snap.focusMeta?.focused ? `${snap.focusMeta.mode === "event" ? "事件小池" : "聚焦细分"}「${snap.focusMeta.label}」` : "昨日并集前30%标杆"}（共 {snap.poolSize ?? 0} 股 · {snap.usingRelativeBears ? "相对空" : "空"} {snap.selectedBearCount ?? 0}/{snap.totalBearCount ?? 0} · 多 {snap.selectedBullCount ?? 0}/{snap.totalBullCount ?? 0}）
           </span>
           {typeof onOpenBullBear === "function" && (
             <button
@@ -171,7 +171,7 @@ function BuyCard({ item, selectedCode, onSelectStock, onOpenBullBear }) {
         </div>
         <div className="fbbs-peers-row">
           <div className="fbbs-peer-col">
-            <span className="fbbs-peer-label is-bear">空头弱转强锚</span>
+            <span className="fbbs-peer-label is-bear">{snap.usingRelativeBears ? "相对空头(后排锚)" : "空头弱转强锚"}</span>
             {snap.noBearConsistency ? (
               <span className="fbbs-consistency-warn">
                 <AlertTriangle size={11} /> 昨日无空头 · 强一致易兑现（给 6/30）
@@ -646,10 +646,10 @@ export default function FirstBoardBuyScore({
       {showRules && (
         <div className="fbbs-rules-drawer">
           <span><b>候选来源：</b>昨日（T-1）一进二观察评分入选 A/B 级的主板首板（可勾选包含全部主板首板）。</span>
-          <span><b>参与门槛：</b>只参与开盘竞价 <b>涨幅 ≤ 3.5% 且非一字涨停</b>；高开 &gt; 3.5% 或一字涨停归入「不参与对照」。</span>
-          <span><b>多空口径：</b>取昨日统一并集池（产业二级板块 + 自定义题材并集，<strong>自动剔除 ST 标杆</strong>）的 <b>前 30% 空头</b> 与 <b>前 30% 多头</b>。</span>
-          <span><b>权重分配：</b>空头弱转强 <b>30</b>（连续线性评分，无断崖归零；昨日无空头 = 强一致给 <b>6/30</b>）· 多头高开共振 <b>25</b>（连续线性：幅度15+红开率10）· 自身竞价 <b>25</b>（开盘分连续线性）· 昨日观察底子 <b>20</b>。</span>
-          <span><b>风控分级：</b>核心空头核按钮 -15 / 核心多头掉队 -12 / 自身大低开 -15；S 级≥80 · A 级 68~79 · B 级 55~67 · C 级&lt;55。</span>
+          <span><b>参与门槛：</b>只参与开盘竞价 <b>涨幅 ≤ 10% 且非一字涨停</b>；高开 &gt; 10% 或一字涨停归入「不参与对照」。</span>
+          <span><b>多空口径：</b>细分概念小池（3~100 股）+ 同花顺事件热词小池（≥3 股）按涨停密度与竞价热度自动聚焦，未命中回退根题材并集池（<strong>自动剔除 ST 标杆</strong>）；无绝对空头时自动取最弱后排（至少 3 只 / 前 15%）作相对空头。</span>
+          <span><b>权重分配：</b>空头弱转强 <b>30</b>（连续线性评分，无断崖归零；昨日无空头 = 强一致给 <b>6/30</b>）· 多头高开共振 <b>25</b>（连续线性：幅度15+红开率10）· 自身竞价 <b>25</b>（-3%~+10% 越低分越高，&lt;-3% 记 0 分）· 昨日观察底子 <b>20</b>。</span>
+          <span><b>风控分级：</b>核心空头核按钮 -15 / 核心多头掉队 -12 / 自身低开&lt;-3% -15；S 级≥80 · A 级 68~79 · B 级 55~67 · C 级&lt;55。</span>
           <span><b>自动定时：</b>每个交易日早盘 <b>09:30</b> 自动锁定开盘竞价快照并计算买入评分。</span>
         </div>
       )}
@@ -728,7 +728,7 @@ export default function FirstBoardBuyScore({
             <div className="fbbs-stat"><span>S级强共振</span><b className="is-s">{payload.summary?.gradeSCount ?? 0}</b></div>
             <div className="fbbs-stat"><span>A级可介入</span><b className="is-a">{payload.summary?.gradeACount ?? 0}</b></div>
             <div className="fbbs-stat"><span>B级观察</span><b className="is-b">{payload.summary?.gradeBCount ?? 0}</b></div>
-            <div className="fbbs-stat"><span>高开&gt;3.5%/一字</span><b className="muted">{payload.summary?.skippedCount ?? 0}</b></div>
+            <div className="fbbs-stat"><span>高开&gt;10%/一字</span><b className="muted">{payload.summary?.skippedCount ?? 0}</b></div>
             {payload.mode === "historical" && saBucket && saBucket.outcomeCount > 0 && (
               <>
                 <div className="fbbs-stat">
@@ -792,7 +792,7 @@ export default function FirstBoardBuyScore({
           <div className="fbbs-collapse">
             <button type="button" className="fbbs-collapse-btn" onClick={() => setShowSkipped((v) => !v)}>
               {showSkipped ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-              竞价高开 &gt; 3.5% / 一字涨停（按规则不参与 · {singleLists.skip.length} 只）
+              竞价高开 &gt; 10% / 一字涨停（按规则不参与 · {singleLists.skip.length} 只）
             </button>
             {showSkipped && (
               <div className="fbbs-collapse-body">
@@ -833,7 +833,7 @@ export default function FirstBoardBuyScore({
                 { key: "SA", label: "S+A 买点" },
                 { key: "S", label: "仅 S 级" },
                 { key: "ALL", label: "全部信号" },
-                { key: "SKIP", label: "高开>3.5%/一字对照" },
+                { key: "SKIP", label: "高开>10%/一字对照" },
               ].map((opt) => (
                 <button
                   key={opt.key}

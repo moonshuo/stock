@@ -16,7 +16,7 @@ test("selectTopPercent 正确按 30% 截取且保留至少 1 只", () => {
 
 test("昨日无空头（强一致）仅得 6/30 分，显著低于昨日大空头弱转强", () => {
   const candidate = { code: "603103", name: "横店影视", totalScore: 90, grade: "A", metrics: { circMvYi: 120 } };
-  const tQuote = { open: 10.3, preClose: 10, close: 11, high: 11, low: 10.1, openPct: 3.0, pct: 10 };
+  const tQuote = { open: 10.0, preClose: 10, close: 11, high: 11, low: 9.9, openPct: 0.0, pct: 10 };
   const bulls = [{ code: "000839", name: "国安股份", totalScore: 80, tier: "核心多头", metrics: { pct: 10, limitRatio: 10 } }];
   const peerQuotes = new Map([["000839", { openPct: 6.0, pct: 10, limitRatio: 10 }]]);
 
@@ -44,28 +44,36 @@ test("昨日无空头（强一致）仅得 6/30 分，显著低于昨日大空�
   assert.ok(recoveryRes.totalScore > noBearRes.totalScore + 15);
 });
 
-test("竞价高开 > 3.5% 或一字涨停严格不参与可买榜，但保留回测对照数据", () => {
+test("竞价高开 > 10% 或一字涨停严格不参与可买榜，-3%~+10% 非一字均可参与", () => {
   const candidate = { code: "600654", name: "中安科", totalScore: 95, grade: "A" };
-  const atLimit = scoreBuyCandidate({
+  const midHigh = scoreBuyCandidate({
     candidate,
-    tQuote: { open: 10.35, preClose: 10, close: 11, high: 11, low: 10.2, openPct: 3.5, pct: 10 },
+    tQuote: { open: 10.38, preClose: 10, close: 11, high: 11, low: 10.2, openPct: 3.8, pct: 10 },
     unionBulls: [],
     unionBears: [],
     peerQuotesMap: new Map(),
   });
-  assert.equal(atLimit.eligible, true);
+  assert.equal(midHigh.eligible, true);
 
-  const highOpen = scoreBuyCandidate({
+  const nearLimit = scoreBuyCandidate({
     candidate,
-    tQuote: { open: 10.38, preClose: 10, close: 11, high: 11, low: 10.3, openPct: 3.8, pct: 10 },
+    tQuote: { open: 10.98, preClose: 10, close: 11, high: 11, low: 10.5, openPct: 9.8, pct: 10 },
     unionBulls: [],
     unionBears: [],
     peerQuotesMap: new Map(),
   });
-  assert.equal(highOpen.eligible, false);
-  assert.equal(highOpen.grade, "SKIP");
-  assert.match(highOpen.filterReason, /> 3\.5%/);
-  assert.equal(highOpen.outcome?.promotedTo2Board, true);
+  assert.equal(nearLimit.eligible, true);
+
+  const over10 = scoreBuyCandidate({
+    candidate,
+    tQuote: { open: 11.05, preClose: 10, close: 12, high: 12, low: 10.8, openPct: 10.5, pct: 20 },
+    unionBulls: [],
+    unionBears: [],
+    peerQuotesMap: new Map(),
+  });
+  assert.equal(over10.eligible, false);
+  assert.equal(over10.grade, "SKIP");
+  assert.match(over10.filterReason, /> 10%/);
 
   const oneWord = scoreBuyCandidate({
     candidate,
@@ -154,4 +162,50 @@ test("空头弱转强竞价分采用连续线性递增（-5.41% 不再断崖归�
   assert.equal(s541, 11);
   assert.ok(s10 < s541 && s541 < s3 && s3 < s0 && s0 < s25 && s25 < s35,
     `期望严格递增: ${s10} < ${s541} < ${s3} < ${s0} < ${s25} < ${s35}`);
+});
+
+
+test("自身竞价反向打分：-3%~+10% 越低分越高，<-3% 记 0 分并触发风控", () => {
+  const candidate = { code: "600797", name: "浙大网新", totalScore: 82, grade: "A" };
+  const evalOpen = (openPct) =>
+    scoreBuyCandidate({
+      candidate,
+      tQuote: { open: 10 * (1 + openPct / 100), preClose: 10, close: 10.5, high: 10.8, low: 9.5, openPct, pct: 5 },
+      unionBulls: [],
+      unionBears: [],
+      peerQuotesMap: new Map(),
+      volMeta: { mode: "open_only", ratio: null },
+    });
+
+  const rBelow = evalOpen(-3.1);
+  assert.equal(rBelow.eligible, true);
+  assert.equal(rBelow.dimensions.selfAuction.score, 0);
+  assert.equal(rBelow.hasHardRisk, true);
+  assert.ok(rBelow.penalties.some((p) => p.key === "self_weak_open"));
+
+  const rM30 = evalOpen(-3.0);
+  const r0 = evalOpen(0.0);
+  const rP35 = evalOpen(3.5);
+  const rP70 = evalOpen(7.0);
+  const rP98 = evalOpen(9.8);
+  const rP105 = evalOpen(10.5);
+
+  assert.equal(rM30.dimensions.selfAuction.score, 21); // 15 + 6
+  assert.equal(rM30.hasHardRisk, false);
+  assert.equal(rM30.penalties.some((p) => p.key === "self_weak_open"), false);
+  assert.equal(r0.dimensions.selfAuction.score, 18); // round(15*(10/13))=12 + 6
+  assert.equal(rP35.dimensions.selfAuction.score, 14); // round(15*(6.5/13))=8 + 6
+  assert.equal(rP70.dimensions.selfAuction.score, 9); // round(15*(3/13))=3 + 6
+  assert.equal(rP98.eligible, true);
+  assert.equal(rP98.dimensions.selfAuction.score, 6); // round(15*(0.2/13))=0 + 6
+  assert.ok(
+    rM30.dimensions.selfAuction.score > r0.dimensions.selfAuction.score &&
+    r0.dimensions.selfAuction.score > rP35.dimensions.selfAuction.score &&
+    rP35.dimensions.selfAuction.score > rP70.dimensions.selfAuction.score &&
+    rP70.dimensions.selfAuction.score > rP98.dimensions.selfAuction.score,
+    `期望严格递减: ${rM30.dimensions.selfAuction.score} > ${r0.dimensions.selfAuction.score} > ${rP35.dimensions.selfAuction.score} > ${rP70.dimensions.selfAuction.score} > ${rP98.dimensions.selfAuction.score}`
+  );
+  assert.equal(rP105.eligible, false);
+  assert.equal(rP105.grade, "SKIP");
+  assert.equal(rP105.dimensions.selfAuction.score, 0);
 });
