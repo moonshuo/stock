@@ -157,7 +157,7 @@ function BuyCard({ item, selectedCode, onSelectStock, onOpenBullBear }) {
       <div className="fbbs-peers">
         <div className="fbbs-peers-head">
           <span>
-            {snap.focusMeta?.focused ? `${snap.focusMeta.mode === "event" ? "事件小池" : "聚焦细分"}「${snap.focusMeta.label}」` : "昨日并集前30%标杆"}（共 {snap.poolSize ?? 0} 股 · {snap.usingRelativeBears ? "相对空" : "空"} {snap.selectedBearCount ?? 0}/{snap.totalBearCount ?? 0} · 多 {snap.selectedBullCount ?? 0}/{snap.totalBullCount ?? 0}）
+            {snap.focusMeta?.isNonMainline ? "非主线独立股（不进S/A）" : snap.focusMeta?.focused ? `${snap.focusMeta.mode === "burst" ? "早盘突发" : snap.focusMeta.mode === "mainline" ? "强主线" : "活跃支线"}「${snap.focusMeta.label}」` : "昨日并集前30%标杆"}（共 {snap.poolSize ?? 0} 股 · {snap.usingRelativeBears ? "相对空" : "空"} {snap.selectedBearCount ?? 0}/{snap.totalBearCount ?? 0} · 多 {snap.selectedBullCount ?? 0}/{snap.totalBullCount ?? 0}）
           </span>
           {typeof onOpenBullBear === "function" && (
             <button
@@ -647,7 +647,7 @@ export default function FirstBoardBuyScore({
         <div className="fbbs-rules-drawer">
           <span><b>候选来源：</b>昨日（T-1）一进二观察评分入选 A/B 级的主板首板（可勾选包含全部主板首板）。</span>
           <span><b>参与门槛：</b>只参与开盘竞价 <b>涨幅 ≤ 10% 且非一字涨停</b>；高开 &gt; 10% 或一字涨停归入「不参与对照」。</span>
-          <span><b>多空口径：</b>细分概念小池（3~100 股）+ 同花顺事件热词小池（≥3 股）按涨停密度与竞价热度自动聚焦，未命中回退根题材并集池（<strong>自动剔除 ST 标杆</strong>）；无绝对空头时自动取最弱后排（至少 3 只 / 前 15%）作相对空头。</span>
+          <span><b>主线引擎 v2.0（自上而下）：</b>T-1 全局 AI 归纳市场活跃主线（2~5 条，按日缓存）+ T 日 9:25 识别早盘突发主线（≥3 只 ≥+5% 先锋且 ≥1 只 ≥+7%）；未命中主线的首板标为「非主线独立股」严格封顶 B 级（不进 S/A）；无绝对空头时取最弱后排（至少 3 只 / 前 15%），分值封顶 <b>22/30</b>。</span>
           <span><b>权重分配：</b>空头弱转强 <b>30</b>（连续线性评分，无断崖归零；昨日无空头 = 强一致给 <b>6/30</b>）· 多头高开共振 <b>25</b>（连续线性：幅度15+红开率10）· 自身竞价 <b>25</b>（-3%~+10% 越低分越高，&lt;-3% 记 0 分）· 昨日观察底子 <b>20</b>。</span>
           <span><b>风控分级：</b>核心空头核按钮 -15 / 核心多头掉队 -12 / 自身低开&lt;-3% -15；S 级≥80 · A 级 68~79 · B 级 55~67 · C 级&lt;55。</span>
           <span><b>自动定时：</b>每个交易日早盘 <b>09:30</b> 自动锁定开盘竞价快照并计算买入评分。</span>
@@ -724,6 +724,27 @@ export default function FirstBoardBuyScore({
         </div>
       ) : subMode === "single" && payload ? (
         <>
+          {Array.isArray(payload.activeThemes) && payload.activeThemes.length > 0 && (
+            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, padding: "9px 14px", borderRadius: 10, background: "#f8fafc", border: "1px solid #e2e8f0", marginBottom: 10, fontSize: 12.5 }}>
+              <b style={{ color: "#0f172a" }}>今日市场活跃主线：</b>
+              {payload.activeThemes.map((th) => {
+                const isBurst = th.tier === "burst";
+                const isMain = th.tier === "mainline";
+                const bg = isBurst ? "#fff7ed" : isMain ? "#fef2f2" : "#eff6ff";
+                const bd = isBurst ? "#fdba74" : isMain ? "#fecaca" : "#bfdbfe";
+                const fg = isBurst ? "#c2410c" : isMain ? "#b91c1c" : "#1d4ed8";
+                const tag = isBurst ? "早盘突发" : isMain ? "强主线" : "活跃支线";
+                const countTxt = isBurst ? `${th.pioneerCount || 0}先锋` : `昨日${th.yesterdayCount || 0}/3日${th.triggeredCount || 0}`;
+                return (
+                  <span key={th.id} title={th.summary || ""} style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "3px 9px", borderRadius: 999, background: bg, border: `1px solid ${bd}`, color: fg, fontWeight: 600 }}>
+                    <span>{tag}</span>
+                    <b style={{ color: "#0f172a" }}>{th.name}</b>
+                    <span style={{ fontWeight: 400, opacity: 0.85 }}>{countTxt}</span>
+                  </span>
+                );
+              })}
+            </div>
+          )}
           <div className="fbbs-stats-strip">
             <div className="fbbs-stat"><span>S级强共振</span><b className="is-s">{payload.summary?.gradeSCount ?? 0}</b></div>
             <div className="fbbs-stat"><span>A级可介入</span><b className="is-a">{payload.summary?.gradeACount ?? 0}</b></div>

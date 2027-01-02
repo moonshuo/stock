@@ -43,7 +43,7 @@ test("selectRelativeBears 综合低涨幅与冲高回落按至少3只/前15%选�
   });
   assert.equal(scored.dimensions.bearRecovery.noBearConsistency, false);
   assert.equal(scored.dimensions.bearRecovery.usingRelativeBears, true);
-  assert.ok(scored.dimensions.bearRecovery.score >= 22);
+  assert.ok(scored.dimensions.bearRecovery.score >= 16 && scored.dimensions.bearRecovery.score <= 22);
   assert.equal(scored.penalties.some((p) => p.key === "core_bear_nuke"), false);
 
   // 25 个有效同伴：按前 15% 取 ceil(25*0.15) = 4 只（大于 3），且 scoreBuyCandidate 不截断
