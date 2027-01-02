@@ -73,7 +73,7 @@ test("applyClassificationToTopics 支持归入已有根题材子分组及新建�
   assert.equal(unclass.children.length, 0);
 });
 
-test("分层加权并集池：剔除低关联副业(<0.8)，高关联主业×0.78，炒作题材×1.0拉开差距", () => {
+test("方案A并集池：已归类题材股只看题材池，未归类股回退高关联主业(>=0.8, ×0.78)", () => {
   const topicsData = {
     topics: [
       { title: "可控核聚变", children: [{ node_type: "stock", stock_code: "002735", stock_name: "王子新材" }] },
@@ -116,12 +116,32 @@ test("分层加权并集池：剔除低关联副业(<0.8)，高关联主业×0.7
   };
 
   const index = buildUnifiedSectorIndex(topicsData, sectorMapData, conceptRegistry);
-  const pool = index.getStockUnionPool("002735");
-  const labels = pool.groups.map((g) => g.label);
-  assert.ok(labels.includes("可控核聚变"));
-  assert.ok(labels.includes("消费/包装材料"));
-  assert.equal(labels.includes("电子元器件/电子功能件"), false, "0.6 低关联副业必须被剔除");
-  assert.equal(labels.includes("军工装备/军工电子"), false, "0.4 低关联副业必须被剔除");
+  // 1) 已归类题材股：仅看题材池，不混入静态主业或低关联副业
+  const topicPool = index.getStockUnionPool("002735");
+  const topicLabels = topicPool.groups.map((g) => g.label);
+  assert.deepEqual(topicLabels, ["可控核聚变"]);
+  assert.equal(topicPool.codes.includes("600444"), true);
+  assert.equal(topicPool.codes.includes("002001"), false, "已归类题材股不应再混入静态产业成员");
+
+  // 2) 未归类股：回退高关联静态主业(>=0.8, 权重0.78)并剔除低关联副业(<0.8)
+  const sectorMapUnclassified = {
+    stocks: [
+      ...sectorMapData.stocks,
+      {
+        code: "002002",
+        name: "未归类包装",
+        classifications: [
+          { primary_sector: "消费", secondary_sector: "包装材料", relevance_score: 1.0 },
+          { primary_sector: "电子元器件", secondary_sector: "电子功能件", relevance_score: 0.6 },
+        ],
+      },
+    ],
+  };
+  const index2 = buildUnifiedSectorIndex(topicsData, sectorMapUnclassified, conceptRegistry);
+  const indPool = index2.getStockUnionPool("002002");
+  const indLabels = indPool.groups.map((g) => g.label);
+  assert.deepEqual(indLabels, ["消费/包装材料"]);
+  assert.equal(indLabels.includes("电子元器件/电子功能件"), false, "0.6 低关联副业必须被剔除");
 
   const mk = (code, name) => {
     const rows = Array.from({ length: 18 }, (_, i) => ({
@@ -141,9 +161,10 @@ test("分层加权并集池：剔除低关联副业(<0.8)，高关联主业×0.7
     ["600444", mk("600444", "国机通用")],
     ["002001", mk("002001", "包装龙头")],
   ]);
-  const res = scorePoolBullBear(pool.codes, metricsMap, pool.codeToMatchedGroups, { minScore: 40 });
-  const topicBull = res.bulls.find((b) => b.code === "600444");
-  const indBull = res.bulls.find((b) => b.code === "002001");
+  const resTopic = scorePoolBullBear(topicPool.codes, metricsMap, topicPool.codeToMatchedGroups, { minScore: 40 });
+  const resInd = scorePoolBullBear(indPool.codes, metricsMap, indPool.codeToMatchedGroups, { minScore: 40 });
+  const topicBull = resTopic.bulls.find((b) => b.code === "600444");
+  const indBull = resInd.bulls.find((b) => b.code === "002001");
   assert.ok(topicBull && indBull);
   assert.equal(topicBull.weightFactor, 1);
   assert.equal(indBull.weightFactor, 0.78);

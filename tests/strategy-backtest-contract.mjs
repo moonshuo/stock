@@ -2,6 +2,7 @@ import { buildCleanPermanentBacktestBaseline, buildHighRelPermanentBacktestBasel
 import test from "node:test";
 import assert from "node:assert/strict";
 import { simulatePortfolioBacktest } from "../lib/strategy-backtest-service.js";
+import { isConceptLinkAllowed, sanitizeTopicConceptLinks } from "../lib/concept-registry.js";
 
 function make5mBars(dateStr, specs) {
   return specs.map(([hhmm, open, high, low, close, volume]) => ({
@@ -438,4 +439,60 @@ test("v3 高相关基线：永久保留高相关主业股与手工股，彻底�
     maxIdleTradingDays: 30,
   });
   assert.equal(pitDec.topicsData.topics.some((t) => t.title === "可控核聚变"), true);
+});
+
+
+test("概念链接白名单收紧：剔除宽泛/串线概念且内存重放不会复活被禁链接", () => {
+  assert.equal(isConceptLinkAllowed("网络安全", "网络安全"), true);
+  assert.equal(isConceptLinkAllowed("网络安全", "数据安全"), true);
+  assert.equal(isConceptLinkAllowed("网络安全", "VPN"), true);
+  assert.equal(isConceptLinkAllowed("网络安全", "大数据"), false);
+  assert.equal(isConceptLinkAllowed("网络安全", "国产软件"), false);
+
+  assert.equal(isConceptLinkAllowed("电力", "绿色电力"), true);
+  assert.equal(isConceptLinkAllowed("电力", "特高压"), true);
+  assert.equal(isConceptLinkAllowed("电力", "政府控股"), false);
+  assert.equal(isConceptLinkAllowed("电力", "京津冀一体化"), false);
+  assert.equal(isConceptLinkAllowed("电力", "华为概念"), false);
+
+  assert.equal(isConceptLinkAllowed("人形机器人", "分散染料"), false);
+  assert.equal(isConceptLinkAllowed("人形机器人", "房地产开发概念"), false);
+  assert.equal(isConceptLinkAllowed("人形机器人", "人形机器人"), true);
+
+  // 非白名单题材：自身同名宽泛概念允许，其它宽泛概念禁止
+  assert.equal(isConceptLinkAllowed("数字经济", "数字经济"), true);
+  assert.equal(isConceptLinkAllowed("未知小题材", "华为概念"), false);
+
+  const concepts = {
+    网络安全: { highRelCodes: ["002368"] },
+    数据安全: { highRelCodes: ["002212"] },
+    VPN: { highRelCodes: ["002467"] },
+    大数据: { highRelCodes: ["600797"] },
+    国产软件: { highRelCodes: ["600536"] },
+    绿色电力: { highRelCodes: ["600011"] },
+    政府控股: { highRelCodes: ["600001"] },
+    分散染料: { highRelCodes: ["600352"] },
+  };
+  const sanitized = sanitizeTopicConceptLinks(
+    {
+      网络安全: ["网络安全", "数据安全", "VPN", "大数据", "国产软件"],
+      电力: ["绿色电力", "政府控股"],
+      人形机器人: ["分散染料"],
+    },
+    concepts,
+    { 网络安全: { 网络安全: "2024-01-01", 大数据: "2026-12-21" } },
+  );
+  assert.deepEqual(sanitized.topicConceptLinks["网络安全"], ["网络安全", "数据安全", "VPN"]);
+  assert.deepEqual(sanitized.topicConceptLinks["电力"], ["绿色电力"]);
+  assert.equal("人形机器人" in sanitized.topicConceptLinks, false);
+  assert.equal("大数据" in (sanitized.linkFirstSeen["网络安全"] || {}), false);
+
+  // 验证 buildEphemeralConceptRegistry 不会把被禁宽泛概念在内存重放时重新挂回
+  const activated = new Map([["网络安全", new Set(["大数据", "数据安全"])]]);
+  const eph = buildEphemeralConceptRegistry(
+    { concepts, topicConceptLinks: { 网络安全: ["网络安全"] } },
+    activated,
+  );
+  assert.deepEqual(eph.topicConceptLinks["网络安全"], ["网络安全", "数据安全"]);
+  assert.equal("大数据" in eph.concepts, false);
 });

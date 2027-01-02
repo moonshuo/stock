@@ -26,7 +26,7 @@ function makeBars(rows) {
   });
 }
 
-test("统一并集池正确合并多产业与多题材并排除管理分组", () => {
+test("方案A并集池：已归类题材股只看题材池，未归类股回退静态产业且排除管理分组", () => {
   const topicsData = {
     topics: [
       {
@@ -72,10 +72,17 @@ test("统一并集池正确合并多产业与多题材并排除管理分组", ()
   };
 
   const index = buildUnifiedSectorIndex(topicsData, sectorMapData);
+  // 已归类题材股：只看题材池，不再混入静态产业成员 601595
   const pool = index.getStockUnionPool("603103");
-  assert.deepEqual(pool.codes.sort(), ["300413", "601595", "603103"]);
-  assert.equal(pool.groups.length, 2);
-  assert.equal(pool.codeToMatchedGroups.get("300413").length, 2);
+  assert.deepEqual(pool.codes.sort(), ["300413", "603103"]);
+  assert.equal(pool.groups.length, 1);
+  assert.equal(pool.groups[0].key, "topic:AI短剧");
+  assert.equal(pool.codeToMatchedGroups.get("300413").length, 1);
+  // 未归类股：回退静态产业池
+  const fallbackPool = index.getStockUnionPool("601595");
+  assert.deepEqual(fallbackPool.codes.sort(), ["300413", "601595", "603103"]);
+  assert.equal(fallbackPool.groups.length, 1);
+  assert.equal(fallbackPool.groups[0].type, "sector");
   assert.equal(index.groupToCodes.has("topic:未分类题材库"), false);
   assert.equal(index.groupToCodes.has("topic:总结位"), false);
   assert.equal(index.groupToCodes.has("topic:动态仓"), false);
